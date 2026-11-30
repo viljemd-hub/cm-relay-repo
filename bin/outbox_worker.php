@@ -32,6 +32,7 @@ require_once __DIR__ . '/../src/db/registry.php';
 require_once __DIR__ . '/../src/db/installation_queue.php';
 require_once __DIR__ . '/../src/providers/ChannexAdapter.php';
 require_once __DIR__ . '/../src/lib/occupancy_to_ari.php';
+require_once __DIR__ . '/../src/lib/outbox_full_sync.php';
 
 $apiKey = (json_decode(file_get_contents(relay_secrets_root() . '/channex_production.json'), true))['api_key'] ?? null;
 if (!$apiKey) {
@@ -296,103 +297,20 @@ foreach ($installations as $installation) {
             continue;
         }
 
-        $mappings = relay_lookup_unit_mappings($installation['id'], (string)$command['unit']);
-        if (empty($mappings)) {
-            $skippedNoMapping++;
-            continue;
-        }
+        // Shared with api/v1/commands.php's immediate best-effort attempt
+        // for a brand-new connection (src/lib/outbox_full_sync.php) - same
+        // code, same rate-limit accounting either way it runs.
+        $result = relay_process_full_sync_command($adapter, $installation['id'], $command);
 
-        $payload = json_decode((string)$command['payload'], true) ?? [];
-        $prices = is_array($payload['prices'] ?? null) ? $payload['prices'] : [];
-        $segments = is_array($payload['occupancy_merged'] ?? null) ? $payload['occupancy_merged'] : [];
-        $minNights = (int)($payload['min_nights'] ?? 1);
-        $maxNights = isset($payload['max_nights']) ? (int)$payload['max_nights'] : null;
-        $includeSoftBlocks = !array_key_exists('include_blocked_days', $payload) || (bool)$payload['include_blocked_days'];
-
-        // Availability (room_type_id-keyed) is shared across every mapping
-        // for this unit - built/pushed once, from the first mapping. Each
-        // mapping still gets its own combined rate+restrictions push below,
-        // since §1 wants rate_plan_id-scoped rate+restrictions together and
-        // each channel's rate plan needs its own corrector-adjusted price.
-        $first = $mappings[0];
-        $built = relay_build_availability_entries(
-            $first['provider_property_id'],
-            $first['provider_room_type_id'],
-            $first['provider_rate_plan_id'],
-            $segments,
-            $minNights,
-            $maxNights,
-            // windowDays defaults to 500 - matches the certification spec exactly
-            500,
-            $includeSoftBlocks
-        );
-
-        relay_rate_limit_record_call('channex');
-        $availResult = $adapter->pushAvailabilityBatch($built['availability']);
-
-        $allOk = $availResult->ok;
-        $lastError = $availResult->ok ? null : $availResult->error;
-
-        if ($availResult->ok) {
-            foreach ($mappings as $i => $mapping) {
-                $restrictions = $i === 0
-                    ? $built['restrictions']
-                    : relay_build_availability_entries(
-                        $mapping['provider_property_id'],
-                        $mapping['provider_room_type_id'],
-                        $mapping['provider_rate_plan_id'],
-                        $segments,
-                        $minNights,
-                        $maxNights,
-                        500,
-                        $includeSoftBlocks
-                    )['restrictions'];
-
-                $correctorMultiplier = 1.0 + ((float)($mapping['price_corrector_pct'] ?? 0) / 100.0);
-
-                // Merge the real CM price into each restriction entry - §1
-                // wants rate + restrictions together in one call, not split
-                // in two. Each mapping applies its OWN corrector here.
-                foreach ($restrictions as &$entry) {
-                    if (isset($prices[$entry['date']])) {
-                        $entry['rate'] = (int)round((float)$prices[$entry['date']] * $correctorMultiplier * 100);
-                    }
-                }
-                unset($entry);
-                // Only push dates CM actually has a price for - a restriction
-                // entry with no real rate isn't what §1 is asking for.
-                $restrictionEntries = array_values(array_filter($restrictions, static fn($e) => isset($e['rate'])));
-
-                if (empty($restrictionEntries)) {
-                    $allOk = false;
-                    $lastError = 'no_price_data_in_window';
-                    break;
-                }
-
-                if (!relay_rate_limit_ok('channex', 20)) {
-                    $allOk = false;
-                    $lastError = 'rate_limited_between_calls';
-                    break;
-                }
-
-                relay_rate_limit_record_call('channex');
-                $restrResult = $adapter->pushBatch($restrictionEntries);
-
-                if (!$restrResult->ok) {
-                    $allOk = false;
-                    $lastError = $restrResult->error;
-                    break;
-                }
-            }
-        }
-
-        if ($allOk) {
+        if ($result['ok']) {
             markSent($queue, [$command['id']]);
             $pushed++;
-            echo "OK  installation={$installation['installation_uuid']} unit={$command['unit']} reason=full_sync availability_days=" . count($built['availability']) . " mappings=" . count($mappings) . "\n";
+            echo "OK  installation={$installation['installation_uuid']} unit={$command['unit']} reason=full_sync\n";
+        } elseif ($result['error'] === 'no_mapping') {
+            $skippedNoMapping++;
         } else {
-            markFailed($queue, [$command['id']], (string)$lastError);
-            echo "FAIL installation={$installation['installation_uuid']} unit={$command['unit']} reason=full_sync error=$lastError\n";
+            markFailed($queue, [$command['id']], (string)$result['error']);
+            echo "FAIL installation={$installation['installation_uuid']} unit={$command['unit']} reason=full_sync error={$result['error']}\n";
         }
     }
 }
