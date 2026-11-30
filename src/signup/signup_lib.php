@@ -618,6 +618,41 @@ function relay_reject_channex_request(string $requestId, string $reason = ''): a
 }
 
 /**
+ * Self-service withdrawal of a still-pending request, called by the
+ * installation itself (api/v1/properties/cancel.php) - owner correction
+ * 2026-11-30: this is NOT a contract/financial cancellation (nothing has
+ * been provisioned or charged yet at 'pending'), just pulling a submission
+ * back out of the review queue before a human looks at it. Scoped to both
+ * installation_id (from the bearer token) and cm_property_id so one
+ * installation can never withdraw another's request. Deliberately
+ * installation-scoped, not request-id-only, even though request_id alone
+ * is already unique - defence in depth against a stale/guessed id.
+ *
+ * Error strings are matched verbatim by pro-dev-repo's cmx_withdraw()
+ * (common/lib/cm_connectivity.php) - "no pending"/"not pending" must stay
+ * in both messages below if this function is ever edited.
+ */
+function relay_withdraw_channex_request(string $installationId, string $cmPropertyId, string $requestId): array
+{
+    $db = relay_registry_db();
+    $stmt = $db->prepare('SELECT status FROM channex_requests WHERE id = ? AND installation_id = ? AND cm_property_id = ?');
+    $stmt->execute([$requestId, $installationId, $cmPropertyId]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if ($row === false) {
+        return ['ok' => false, 'error' => 'no pending request with that id for this property'];
+    }
+    if ($row['status'] !== 'pending') {
+        return ['ok' => false, 'error' => 'request is not pending any more (status: ' . $row['status'] . ')'];
+    }
+
+    $db->prepare("UPDATE channex_requests SET status = 'withdrawn', reviewed_at = ?, reviewed_by = 'self_withdrawn' WHERE id = ?")
+        ->execute([gmdate('c'), $requestId]);
+    relay_audit('channex_request.withdraw', 'channex_request', $requestId, $installationId);
+
+    return ['ok' => true, 'status' => 'withdrawn'];
+}
+
+/**
  * Polling endpoint for the installation's own admin page - no secret is
  * ever returned here (the caller already authenticated with its own
  * bearer token), just status + (once approved) the resulting mapping.
