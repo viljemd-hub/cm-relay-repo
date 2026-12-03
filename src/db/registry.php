@@ -227,6 +227,17 @@ function relay_registry_migrate(PDO $pdo): void
     ');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_provider_call_log ON provider_call_log(provider, called_at)');
 
+    // channel_label on unit_mappings - already present on the live registry
+    // (added directly, not through this function, before this ALTER-if-
+    // missing guard existed) but codified here now so a from-scratch
+    // registry.sqlite (a fresh dev/test environment) ends up with the same
+    // schema as production. Distinguishes which channel/rate-plan row is
+    // the 'direct' one for outbox_worker.php's Booking CRS push.
+    $unitMappingCols = array_column($pdo->query('PRAGMA table_info(unit_mappings)')->fetchAll(PDO::FETCH_ASSOC), 'name');
+    if (!in_array('channel_label', $unitMappingCols, true)) {
+        $pdo->exec('ALTER TABLE unit_mappings ADD COLUMN channel_label TEXT');
+    }
+
     // 'kind' distinguishes installations that came from a real CM-software
     // install (register.php, called by cm_connector_activate_with_relay())
     // from ones created directly by a non-CM external signup (no
@@ -347,6 +358,117 @@ function relay_registry_migrate(PDO $pdo): void
         )
     ');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_channex_requests_pending ON channex_requests(installation_id, cm_property_id, status)');
+
+    // Custom ceniki (2026-12-03) - CM-side admin/custom_rate_plans.php lets
+    // an operator declare that a channel-derived rate plan (Booking's own
+    // Non-refundable/Weekly/Monthly etc., see incident_2026_12_02_relay_min_
+    // stay_and_wal_outage) should have its own min_stay instead of blindly
+    // inheriting the unit's main one. This table only RECORDS that desire
+    // (written by outbox_worker.php's reason='custom_rate_plan' handling,
+    // no Channex call) - same "never automatic" principle as channex_requests
+    // above: nothing here touches Channex until a human runs
+    // bin/provision_custom_rate_plan.php deliberately. A shared target
+    // rate_plan_id (e.g. Channex's own auto-detected "known_mapping") can't
+    // carry two different min_stay values for two different Booking codes,
+    // so each (channel, code) that wants its own value needs its OWN,
+    // dedicated Channex rate_plan_id - custom_rate_plan_mappings below is
+    // the ledger of which ones have actually been provisioned that way.
+    $pdo->exec('
+        CREATE TABLE IF NOT EXISTS custom_rate_plan_requests (
+            id TEXT PRIMARY KEY,
+            installation_id TEXT NOT NULL REFERENCES installations(id),
+            cm_unit_id TEXT NOT NULL,
+            channel_label TEXT NOT NULL,
+            provider_rate_plan_code TEXT NOT NULL,
+            label TEXT,
+            min_stay INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE(installation_id, cm_unit_id, channel_label, provider_rate_plan_code)
+        )
+    ');
+
+    // Filled only by bin/provision_custom_rate_plan.php (human-triggered) -
+    // records which (channel, provider code) actually got its own dedicated
+    // Channex rate_plan_id, so outbox_worker.php's restriction push can tell
+    // "this one needs its CM-defined override" apart from "this one just
+    // inherits the unit's main min_stay like every other undeclared rate plan".
+    $pdo->exec('
+        CREATE TABLE IF NOT EXISTS custom_rate_plan_mappings (
+            id TEXT PRIMARY KEY,
+            installation_id TEXT NOT NULL REFERENCES installations(id),
+            cm_unit_id TEXT NOT NULL,
+            channel_label TEXT NOT NULL,
+            provider_rate_plan_code TEXT NOT NULL,
+            channex_channel_id TEXT NOT NULL,
+            channex_rate_plan_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE(installation_id, cm_unit_id, channel_label, provider_rate_plan_code)
+        )
+    ');
+}
+
+/** Upsert the CM-declared desired min_stay for one (channel, provider code) - called from outbox_worker.php's reason='custom_rate_plan' handling, never touches Channex. */
+function relay_custom_rate_plan_request_upsert(string $installationId, string $cmUnitId, string $channelLabel, string $code, string $label, int $minStay): void
+{
+    $db = relay_registry_db();
+    $existing = $db->prepare('SELECT id FROM custom_rate_plan_requests WHERE installation_id = ? AND cm_unit_id = ? AND channel_label = ? AND provider_rate_plan_code = ?');
+    $existing->execute([$installationId, $cmUnitId, $channelLabel, $code]);
+    $id = $existing->fetchColumn();
+    if ($id) {
+        $db->prepare('UPDATE custom_rate_plan_requests SET label = ?, min_stay = ?, updated_at = ? WHERE id = ?')
+            ->execute([$label, $minStay, gmdate('c'), $id]);
+        return;
+    }
+    $db->prepare('INSERT INTO custom_rate_plan_requests (id, installation_id, cm_unit_id, channel_label, provider_rate_plan_code, label, min_stay, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        ->execute([relay_uuid_v4(), $installationId, $cmUnitId, $channelLabel, $code, $label, $minStay, gmdate('c'), gmdate('c')]);
+}
+
+/** Every declared request for an installation, with whether it's already provisioned on Channex - for a future admin review page. */
+function relay_custom_rate_plan_requests_list(string $installationId): array
+{
+    $db = relay_registry_db();
+    $stmt = $db->prepare('
+        SELECT r.*, m.channex_rate_plan_id, m.channex_channel_id
+        FROM custom_rate_plan_requests r
+        LEFT JOIN custom_rate_plan_mappings m
+            ON m.installation_id = r.installation_id AND m.cm_unit_id = r.cm_unit_id
+           AND m.channel_label = r.channel_label AND m.provider_rate_plan_code = r.provider_rate_plan_code
+        WHERE r.installation_id = ?
+        ORDER BY r.cm_unit_id, r.channel_label, r.provider_rate_plan_code
+    ');
+    $stmt->execute([$installationId]);
+    return $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
+
+function relay_custom_rate_plan_mapping_lookup(string $installationId, string $cmUnitId, string $channelLabel, string $code): ?array
+{
+    $db = relay_registry_db();
+    $stmt = $db->prepare('SELECT * FROM custom_rate_plan_mappings WHERE installation_id = ? AND cm_unit_id = ? AND channel_label = ? AND provider_rate_plan_code = ?');
+    $stmt->execute([$installationId, $cmUnitId, $channelLabel, $code]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    return $row ?: null;
+}
+
+/** Recorded ONLY after bin/provision_custom_rate_plan.php has actually created+linked the dedicated rate plan on Channex - never called speculatively. */
+function relay_custom_rate_plan_mapping_save(string $installationId, string $cmUnitId, string $channelLabel, string $code, string $channexChannelId, string $channexRatePlanId): void
+{
+    $db = relay_registry_db();
+    $db->prepare('INSERT OR REPLACE INTO custom_rate_plan_mappings (id, installation_id, cm_unit_id, channel_label, provider_rate_plan_code, channex_channel_id, channex_rate_plan_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        ->execute([relay_uuid_v4(), $installationId, $cmUnitId, $channelLabel, $code, $channexChannelId, $channexRatePlanId, gmdate('c')]);
+}
+
+/** channex_rate_plan_id -> {cm_unit_id, channel_label, provider_rate_plan_code} for ALL of one installation's provisioned custom rate plans - outbox_worker.php uses this to recognize "this extra id has its own CM-declared override" vs "just inherit". */
+function relay_custom_rate_plan_mappings_by_channex_id(string $installationId): array
+{
+    $db = relay_registry_db();
+    $stmt = $db->prepare('SELECT * FROM custom_rate_plan_mappings WHERE installation_id = ?');
+    $stmt->execute([$installationId]);
+    $out = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $out[$row['channex_rate_plan_id']] = $row;
+    }
+    return $out;
 }
 
 /**
@@ -446,12 +568,12 @@ function relay_lookup_unit_mapping(string $installationId, string $cmUnitId): ?a
  * added 2026-10-25). outbox_worker.php uses this to push price to every
  * mapped rate plan, each with its own corrector, instead of just one.
  *
- * @return array<int, array{unit_mapping_id: string, provider: string, provider_property_id: string, provider_room_type_id: string, provider_rate_plan_id: string, price_corrector_pct: float}>
+ * @return array<int, array{unit_mapping_id: string, provider: string, provider_property_id: string, provider_room_type_id: string, provider_rate_plan_id: string, price_corrector_pct: float, channel_label: ?string}>
  */
 function relay_lookup_unit_mappings(string $installationId, string $cmUnitId): array
 {
     $stmt = relay_registry_db()->prepare('
-        SELECT um.id AS unit_mapping_id, pm.provider, pm.provider_property_id, um.provider_room_type_id, um.provider_rate_plan_id, um.price_corrector_pct
+        SELECT um.id AS unit_mapping_id, pm.provider, pm.provider_property_id, um.provider_room_type_id, um.provider_rate_plan_id, um.price_corrector_pct, um.channel_label
         FROM unit_mappings um
         JOIN property_mappings pm ON pm.id = um.property_mapping_id
         WHERE pm.installation_id = ? AND um.cm_unit_id = ?
@@ -504,10 +626,122 @@ function relay_lookup_cm_unit_by_provider_room_type(string $installationId, stri
     return $row !== false ? (string)$row : null;
 }
 
+/**
+ * Fallback for when relay_lookup_cm_unit_by_provider_room_type() returns
+ * null - some Channex booking revisions carry an empty rooms[] array
+ * (observed on a booking_cancellation, 2026-10-29), so there is no
+ * room_type_id to look up at all, not just an unmapped one. Resolves IF
+ * AND ONLY IF this installation has exactly one distinct cm_unit_id across
+ * all its unit mappings for this provider - a single-unit property has no
+ * real ambiguity to guess away. Returns null (no fallback, same as today)
+ * for any installation with two or more distinct units.
+ */
+function relay_lookup_cm_unit_single_fallback(string $installationId, string $provider): ?string
+{
+    $stmt = relay_registry_db()->prepare('
+        SELECT DISTINCT um.cm_unit_id
+        FROM unit_mappings um
+        JOIN property_mappings pm ON pm.id = um.property_mapping_id
+        WHERE pm.installation_id = ? AND pm.provider = ?
+    ');
+    $stmt->execute([$installationId, $provider]);
+    $units = $stmt->fetchAll(PDO::FETCH_COLUMN);
+
+    return count($units) === 1 ? (string)$units[0] : null;
+}
+
 function relay_audit(string $action, ?string $targetType = null, ?string $targetId = null, ?string $actor = null): void
 {
     $stmt = relay_registry_db()->prepare(
         'INSERT INTO audit_log (id, actor, action, target_type, target_id, created_at) VALUES (?, ?, ?, ?, ?, ?)'
     );
     $stmt->execute([relay_uuid_v4(), $actor, $action, $targetType, $targetId, gmdate('c')]);
+}
+
+/**
+ * Operator action (review_queue.php): marks an installation so its NEXT
+ * installations/register.php call (the same one the installation's own
+ * "Activate" button already makes) reissues a fresh token instead of the
+ * usual "already_registered, no token" dead end. Deliberately does NOT
+ * generate or return the token here - the plaintext token must only ever
+ * exist once, at the moment the installation itself calls register.php,
+ * never pass through the operator/WhatsApp/etc. Same installation_id and
+ * full history (channex_requests, mappings) are kept untouched.
+ */
+function relay_mark_installation_for_token_reissue(string $installationId): array
+{
+    $db = relay_registry_db();
+    $stmt = $db->prepare('SELECT id FROM installations WHERE id = ?');
+    $stmt->execute([$installationId]);
+    if ($stmt->fetch(PDO::FETCH_ASSOC) === false) {
+        return ['ok' => false, 'error' => 'no installation with that id'];
+    }
+    $db->prepare("UPDATE installations SET status = 'token_reset' WHERE id = ?")->execute([$installationId]);
+    relay_audit('installation.token_reissue_marked', 'installation', $installationId);
+    return ['ok' => true];
+}
+
+/**
+ * Operator action (review_queue.php): fully forgets an installation - e.g.
+ * a test/throwaway registration, or a stuck one the owner would rather
+ * restart than reissue a token for. Cascades through every table that
+ * references installation_id (channex_requests, unit_mappings via
+ * property_mappings, property_mappings, service_entitlements) before the
+ * installations row itself, since SQLite foreign_keys=ON would otherwise
+ * refuse the delete. The installation's own installation_uuid is freed up
+ * - its next register.php call creates a brand-new installation_id and
+ * token, exactly like a first-ever registration (no history carried over,
+ * unlike relay_mark_installation_for_token_reissue() above).
+ */
+function relay_forget_installation(string $installationId): array
+{
+    $db = relay_registry_db();
+    $stmt = $db->prepare('SELECT id FROM installations WHERE id = ?');
+    $stmt->execute([$installationId]);
+    if ($stmt->fetch(PDO::FETCH_ASSOC) === false) {
+        return ['ok' => false, 'error' => 'no installation with that id'];
+    }
+
+    $db->beginTransaction();
+    try {
+        $db->prepare('
+            DELETE FROM unit_mappings WHERE property_mapping_id IN (
+                SELECT id FROM property_mappings WHERE installation_id = ?
+            )
+        ')->execute([$installationId]);
+        $db->prepare('DELETE FROM property_mappings WHERE installation_id = ?')->execute([$installationId]);
+        $db->prepare('DELETE FROM service_entitlements WHERE installation_id = ?')->execute([$installationId]);
+        $db->prepare('DELETE FROM channex_requests WHERE installation_id = ?')->execute([$installationId]);
+        $db->prepare('DELETE FROM installations WHERE id = ?')->execute([$installationId]);
+        $db->commit();
+    } catch (Throwable $e) {
+        $db->rollBack();
+        return ['ok' => false, 'error' => 'delete failed: ' . $e->getMessage()];
+    }
+
+    relay_audit('installation.forgotten', 'installation', $installationId);
+    return ['ok' => true];
+}
+
+/** For admin/review_queue.php's installation-management list - most recently active first. */
+function relay_list_installations(int $limit = 20): array
+{
+    $stmt = relay_registry_db()->prepare('SELECT id, installation_uuid, edition, status, created_at, last_seen_at FROM installations ORDER BY last_seen_at DESC LIMIT ?');
+    $stmt->bindValue(1, $limit, PDO::PARAM_INT);
+    $stmt->execute();
+    return $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
+
+/** Friendly property title for admin/review_queue.php's installation list - from its most recent channex_requests payload, whatever its status. */
+function relay_installation_property_title(string $installationId): ?string
+{
+    $stmt = relay_registry_db()->prepare('SELECT payload_json FROM channex_requests WHERE installation_id = ? ORDER BY created_at DESC LIMIT 1');
+    $stmt->execute([$installationId]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if ($row === false) {
+        return null;
+    }
+    $payload = json_decode((string)$row['payload_json'], true);
+    $title = trim((string)($payload['property']['title'] ?? ''));
+    return $title !== '' ? $title : null;
 }
