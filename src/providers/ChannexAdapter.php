@@ -221,6 +221,98 @@ final class ChannexAdapter implements CmConnectivityProviderAdapter
     }
 
     /**
+     * Creates a new, STANDALONE rate plan on an EXISTING room_type (unlike
+     * createRoomTypeWithRatePlan() above, which creates both together for a
+     * brand-new unit). Built for "custom ceniki" (channel-derived rate types
+     * like Booking's Non-refundable/Weekly/Monthly) - each one that needs its
+     * OWN min_stay needs its OWN Channex rate_plan_id, since Channex's
+     * known_mappings all collapse multiple provider codes onto ONE shared
+     * target by default (confirmed live: several Booking-derived codes all
+     * auto-mapped to the same existing rate plan - pushing a restriction
+     * there would apply to all of them identically, which defeats the point
+     * of a per-type override).
+     */
+    public function createRatePlan(string $propertyId, string $roomTypeId, string $title, string $currency, int $occupancy, int $rateCents): ProviderResult
+    {
+        if (!relay_rate_limit_ok('channex', 20)) {
+            return new ProviderResult(false, 'channex rate limit reached, try again shortly');
+        }
+        $result = $this->request('POST', '/rate_plans', ['rate_plan' => [
+            'property_id' => $propertyId,
+            'room_type_id' => $roomTypeId,
+            'title' => $title,
+            'currency' => $currency,
+            'options' => [[
+                'occupancy' => $occupancy,
+                'is_primary' => true,
+                'rate' => $rateCents,
+            ]],
+        ]]);
+        relay_rate_limit_record_call('channex');
+
+        if (!$result->ok) {
+            return $result;
+        }
+
+        return new ProviderResult(true, null, ['rate_plan_id' => $result->data['data']['id'] ?? null]);
+    }
+
+    /**
+     * Links a Channex rate_plan_id to a channel's OWN rate plan code (e.g.
+     * Booking.com's numeric "Rate ID" shown on its extranet) by adding one
+     * entry to that channel connection's `rate_plans` array. GET-then-PUT,
+     * because PUT /channels/{id} replaces the WHOLE object - every existing
+     * entry MUST be resent with `settings:{}` intact or Channex silently
+     * wipes the ones you don't explicitly include. $roomTypeCode is the
+     * channel's own room/unit code (Channex calls it room_type_code in
+     * known_mappings, e.g. Booking's numeric room id) - required alongside
+     * the rate code for Channex to accept the entry.
+     */
+    public function mapChannelRatePlan(string $channelId, string $ratePlanId, string $providerRateCode, string $providerRoomTypeCode, bool $primaryOcc = false): ProviderResult
+    {
+        if (!relay_rate_limit_ok('channex', 20)) {
+            return new ProviderResult(false, 'channex rate limit reached, try again shortly');
+        }
+        $current = $this->request('GET', '/channels/' . urlencode($channelId));
+        relay_rate_limit_record_call('channex');
+        if (!$current->ok) {
+            return $current;
+        }
+
+        $attrs = $current->data['data']['attributes'] ?? [];
+        $ratePlans = is_array($attrs['rate_plans'] ?? null) ? $attrs['rate_plans'] : [];
+
+        foreach ($ratePlans as $existing) {
+            if (($existing['rate_plan_id'] ?? '') === $ratePlanId) {
+                return new ProviderResult(true, null, ['already_mapped' => true]); // idempotent - nothing to add
+            }
+        }
+
+        $ratePlans[] = [
+            'rate_plan_id' => $ratePlanId,
+            'settings' => [
+                'readonly' => false,
+                'rate_plan_code' => (int)$providerRateCode,
+                'room_type_code' => (int)$providerRoomTypeCode,
+                'primary_occ' => $primaryOcc,
+            ],
+        ];
+
+        if (!relay_rate_limit_ok('channex', 20)) {
+            return new ProviderResult(false, 'channex rate limit reached before PUT, try again shortly');
+        }
+        $result = $this->request('PUT', '/channels/' . urlencode($channelId), [
+            'channel' => [
+                'settings' => $attrs['settings'] ?? [],
+                'rate_plans' => $ratePlans,
+            ],
+        ]);
+        relay_rate_limit_record_call('channex');
+
+        return $result;
+    }
+
+    /**
      * Deletes one rate_plan on Channex. Returns ok even if Channex reports
      * it already gone (404) - a deprovision that partially succeeded earlier
      * (e.g. rate_plan deleted, room_type delete then failed/rate-limited)
@@ -434,6 +526,33 @@ final class ChannexAdapter implements CmConnectivityProviderAdapter
      * before letting a direct-booking SMS code go out. Returns raw decoded
      * data: {"data": {"<room_type_id>": {"<date>": <int availability>}}}.
      */
+    /** Every channel connection (Booking/Airbnb/Google/...) Channex has for this property - used to resolve a channel_label to its Channex channel id before mapping a rate plan to it. */
+    public function listChannels(string $propertyId): ProviderResult
+    {
+        return $this->request('GET', '/channels?' . http_build_query(['filter' => ['property_id' => $propertyId]]));
+    }
+
+    /**
+     * Returns every rate_plan_id Channex currently has for this room_type -
+     * including channel-auto-created "derived" ones (is_derived=true, empty
+     * derived_option) that exist outside our own unit_mappings because a
+     * channel (Booking/Airbnb/Google) created its own shadow plan when the
+     * connection was set up. Confirmed live: a real room_type had 6 rate
+     * plans on Channex, but unit_mappings only tracked 3 - restrictions
+     * (min_stay etc.) pushed only to the mapped 3 never reached the other 3,
+     * which is what the live Booking channel was actually reading from.
+     */
+    public function listRatePlanIds(string $roomTypeId): ProviderResult
+    {
+        $qs = http_build_query(['filter' => ['room_type_id' => $roomTypeId]]);
+        $result = $this->request('GET', '/rate_plans?' . $qs);
+        if (!$result->ok) {
+            return $result;
+        }
+        $ids = array_map(static fn($row) => (string)$row['id'], $result->data['data'] ?? []);
+        return new ProviderResult(true, null, ['ids' => $ids]);
+    }
+
     public function getAvailability(string $propertyId, string $roomTypeId, string $dateFrom, string $dateTo): ProviderResult
     {
         $qs = http_build_query([
@@ -558,6 +677,61 @@ final class ChannexAdapter implements CmConnectivityProviderAdapter
     public function requestFullSync(string $propertyId): ProviderResult
     {
         return new ProviderResult(false, 'not yet verified against a live channel - no OTA channel configured in sandbox as of 2026-09-16');
+    }
+
+    /**
+     * Booking CRS API (requires the "Booking CRS" app installed on the
+     * property) - registers a direct/offline reservation (website or
+     * admin-entered, never a channel-origin one - those already exist in
+     * Channex via their own webhook/booking_new) as a real Channex booking,
+     * so Channex's own analytics/booking list includes it, not just an
+     * availability closure. $payload['booking'] must match Channex's
+     * documented shape: property_id, ota_reservation_code (CM's own
+     * reservation id - used later to look the booking back up, since
+     * Channex's own internal booking id isn't known until this call
+     * returns), ota_name="Offline", arrival_date, departure_date, currency,
+     * customer{name,surname,mail,phone,...},
+     * rooms[]{room_type_id,rate_plan_id,days:{date:price},occupancy,guests}.
+     * Create/update are documented as asynchronous - don't immediately GET
+     * the result back, a 404 is expected for a short window.
+     */
+    public function createBooking(array $payload): ProviderResult
+    {
+        if (empty($payload['property_id']) || empty($payload['ota_reservation_code']) || empty($payload['rooms'])) {
+            return new ProviderResult(false, 'property_id, ota_reservation_code and rooms are required');
+        }
+
+        return $this->request('POST', '/bookings', ['booking' => $payload]);
+    }
+
+    /**
+     * Looks a Booking-CRS-created booking back up by the CM reservation id
+     * we set as ota_reservation_code at creation time - needed because
+     * Channex only tells us its own internal booking id on creation, and
+     * CM's own reservation JSON doesn't persist a round-trip write-back
+     * from Relay, so cancellation has to re-resolve it by the code instead.
+     */
+    public function findBookingByReservationCode(string $propertyId, string $reservationCode): ProviderResult
+    {
+        return $this->request('GET', '/bookings?' . http_build_query([
+            'filter' => [
+                'property_id' => $propertyId,
+                'ota_reservation_code' => $reservationCode,
+            ],
+        ]));
+    }
+
+    /**
+     * Marks a previously Booking-CRS-created direct reservation as
+     * cancelled on Channex's side, so its own analytics/booking list
+     * reflects the real current state. $bookingId is Channex's own internal
+     * booking id (see findBookingByReservationCode()), not CM's.
+     */
+    public function cancelBooking(string $bookingId, array $payload): ProviderResult
+    {
+        $payload['status'] = 'cancelled';
+
+        return $this->request('PUT', '/bookings/' . urlencode($bookingId), ['booking' => $payload]);
     }
 
     /**
