@@ -20,11 +20,14 @@ Body: {
   invite_code: "<from your invite link>",
   property: { title, currency, country, city, property_type? },
   units: [ { title, rate, occ_adults?, occ_children? }, ... ],
+  photos?: [ { url, position? } ],
   liability: { accepted: true, signer_name, signer_email }
 }
 ```
 
 This only ever queues a submission for human review - it never touches Channex directly. A confirmation link, sent only after approval, is the one and only way a real bearer token gets issued (never returned directly from an API response, so a leaked review-queue entry can't leak a usable credential).
+
+No website or hosting of your own to put photo URLs on? The signup form itself accepts direct file uploads (JPG/PNG/WEBP) - CM Relay hosts them temporarily under an unguessable address purely to hand them to the channel provider, then deletes its own copy once the channel provider has fetched and stored its own, confirmed directly against its own API documentation ("the image is fetched and copied into storage"). Nothing about the connection depends on that temporary address staying reachable afterward.
 
 ### Pricing
 
@@ -136,6 +139,15 @@ Same human-review discipline as initial signup - queues a request, never acts on
 ```
 GET /api/v1/properties/request_status?cm_property_id=<id>
 ```
+
+### Adding or replacing a photo later
+
+```
+POST /api/v1/properties/request
+Body (kind="photo"): { cm_property_id, cm_unit_id, url, position?, description? }
+```
+
+Same reviewed pipeline, not a direct write. For anyone without an API client handy, a plain browser page covers the same thing: authenticate with your own installation token, pick a unit, upload a file - no technical setup required.
 
 ## What's intentionally not promised yet
 
