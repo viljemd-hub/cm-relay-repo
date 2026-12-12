@@ -57,6 +57,19 @@ function relay_registry_path(): string
     return relay_data_root() . '/registry.sqlite';
 }
 
+/**
+ * Mirror installations (e.g. 57 at Istok's, see cm_relay_mirror_failover
+ * memory) keep their outbox/inbound cron entries permanently present in
+ * /etc/cron.d but gated by this flag, so enabling/disabling the mirror
+ * never requires root/crontab access - just creating or removing one file.
+ * Absent (normal/warm-standby) = workers no-op immediately. On the primary
+ * (GN7) this flag is simply never created, so it's always a no-op there too.
+ */
+function relay_mirror_active(): bool
+{
+    return is_file(relay_data_root() . '/mirror_active.flag');
+}
+
 function relay_registry_db(): PDO
 {
     static $pdo = null;

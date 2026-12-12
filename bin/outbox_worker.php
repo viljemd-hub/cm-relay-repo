@@ -33,6 +33,13 @@ require_once __DIR__ . '/../src/db/installation_queue.php';
 require_once __DIR__ . '/../src/providers/ChannexAdapter.php';
 require_once __DIR__ . '/../src/lib/occupancy_to_ari.php';
 
+// Mirror installations (57 @ Istok's): cron entry is always present, but
+// stays a no-op until relay_mirror_active() flag is set - see registry.php.
+// On the primary this is always false, so behavior there is unchanged.
+if (!relay_mirror_active()) {
+    exit(0);
+}
+
 $apiKey = (json_decode(file_get_contents(relay_secrets_root() . '/channex_production.json'), true))['api_key'] ?? null;
 if (!$apiKey) {
     fwrite(STDERR, "No Channex API key in " . relay_secrets_root() . "/channex_production.json\n");
