@@ -88,6 +88,8 @@ A background worker drains this queue and pushes to the channel provider, respec
 
 Availability is keyed by room type (shared across every rate plan on that room); price and restrictions are keyed per rate plan, so independently-priced plans genuinely differ.
 
+**For a room type with more than one physical room** (`count_of_rooms` > 1 on the mapping - a hotel's "Standard Double" category pooling, say, 10 interchangeable rooms), `payload.availability` for `reason: "availability"` is not open/closed - it's **how many of those rooms are still free on that date**, passed straight through to the channel provider's own ARI endpoint. CM Relay never sees or assigns individual physical rooms; it only relays whatever count your own system computes. Deciding *which* specific room a given guest ends up in is entirely your side's job - the same way a single vacation-rental listing handles an extra guest joining an existing booking (same reservation, same price, no separate "room" to track) purely through its own guest registry and tourist-tax bookkeeping, never through the channel-manager layer at all.
+
 ### Occupancy-based pricing (different price per guest count)
 
 For a rate plan that needs a different price for 1 guest vs. 2 guests on the same room and date, `reason: "price"` accepts `payload.prices_by_occupancy` as an alternative to the flat `payload.prices`:
