@@ -20,7 +20,7 @@
  * Body: {
  *   invite_code: <from the operator-sent invite link>,
  *   property: {title, currency, country, city, property_type?},
- *   units: [{title, rate, occ_adults?}],
+ *   units: [{title, rate, occ_adults?, count_of_rooms?}],
  *   agreement: {plan?, price_eur_month?, contract_ref?, relay_account_email?, notes?},
  *   liability: {accepted: true, signer_name, signer_email},
  *   form_loaded_at: <ms epoch, set by the form page's own JS on load>,

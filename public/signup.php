@@ -77,6 +77,7 @@ $T = [
     'unit_title_label' => ['en' => 'Title', 'sl' => 'Naziv'],
     'unit_occ_label' => ['en' => 'Max adults', 'sl' => 'Maks. odraslih'],
     'unit_rate_label' => ['en' => 'Starting rate / night', 'sl' => 'Začetna cena / noč'],
+    'unit_count_of_rooms_label' => ['en' => 'Physical rooms in this category', 'sl' => 'Fizičnih sob v tej kategoriji'],
     'pricing_legend' => ['en' => 'Pricing (same for everyone, computed automatically)', 'sl' => 'Cena (enaka za vse, izračunana samodejno)'],
     'pricing_hint' => ['en' => 'Same policy every CM Relay participant pays - updates as you fill in room types above.', 'sl' => 'Enaka politika kot za vsakega udeleženca CM Relay - se posodobi, ko zgoraj izpolniš tipe sob.'],
     'pricing_one_time_label' => ['en' => 'One-time connection fee', 'sl' => 'Enkratni priklopni strošek'],
@@ -131,6 +132,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $invite !== null) {
             'title' => $unitTitle,
             'rate' => (float)$unitRate,
             'occ_adults' => (int)($_POST['unit_occ_adults'][$i] ?? 2),
+            // How many physical rooms share this category/rate plan (Channex's
+            // own count_of_rooms field, see ChannexAdapter::createRoomTypeWithRatePlan())
+            // - defaults to 1, which is correct for a single vacation-rental
+            // unit but WRONG for a hotel room category with multiple physical
+            // rooms (found 2026-12-13: a hotel prospect's 4 categories would
+            // otherwise have shown as 1 room each in Channex/GoogleHotelARI,
+            // regardless of their real room count). Never affects CM Relay's
+            // own per-unit pricing, which is by connected category, not by
+            // physical room count.
+            'count_of_rooms' => max(1, (int)($_POST['unit_count_of_rooms'][$i] ?? 1)),
         ];
     }
     $sticky['units'] = $units;
@@ -331,6 +342,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $invite !== null) {
               <th><?= h(t('unit_title_label', $lang, $T)) ?></th>
               <th><?= h(t('unit_occ_label', $lang, $T)) ?></th>
               <th><?= h(t('unit_rate_label', $lang, $T)) ?></th>
+              <th><?= h(t('unit_count_of_rooms_label', $lang, $T)) ?></th>
             </tr>
           </thead>
           <tbody>
@@ -341,6 +353,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $invite !== null) {
                 <td><input type="text" name="unit_title[<?= $i ?>]" value="<?= h($existingUnit['title'] ?? '') ?>" style="width:160px;"></td>
                 <td><input type="number" min="1" name="unit_occ_adults[<?= $i ?>]" value="<?= h((string)($existingUnit['occ_adults'] ?? 2)) ?>" style="width:70px;"></td>
                 <td><input type="number" step="0.01" min="0" name="unit_rate[<?= $i ?>]" value="<?= h((string)($existingUnit['rate'] ?? '')) ?>" style="width:100px;"></td>
+                <td><input type="number" min="1" name="unit_count_of_rooms[<?= $i ?>]" value="<?= h((string)($existingUnit['count_of_rooms'] ?? 1)) ?>" style="width:70px;"></td>
               </tr>
             <?php endfor; ?>
           </tbody>
