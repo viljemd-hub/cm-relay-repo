@@ -30,6 +30,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../src/signup/signup_lib.php';
+require_once __DIR__ . '/../src/signup/signup_photo_upload.php';
 
 $lang = ($_GET['lang'] ?? '') === 'sl' ? 'sl' : 'en';
 $inviteCode = trim((string)($_GET['invite'] ?? ''));
@@ -55,8 +56,10 @@ $T = [
     'country_label' => ['en' => 'Country (ISO 2-letter, e.g. SK)', 'sl' => 'Država (ISO, 2 črki, npr. SK)'],
     'city_label' => ['en' => 'City', 'sl' => 'Kraj'],
     'units_legend' => ['en' => 'Room types (leave extra rows blank)', 'sl' => 'Tipi sob (dodatne vrstice pusti prazne)'],
-    'photos_legend' => ['en' => 'Photos (leave extra rows blank)', 'sl' => 'Fotografije (dodatne vrstice pusti prazne)'],
-    'photos_hint' => ['en' => 'Add photo URLs already public on your own site. Some channels (e.g. Google Vacation Rentals) require at least 8 photos, with under 5 blocking the listing outright - more is better.', 'sl' => 'Dodaj URL-je fotografij, ki so že javno dostopne na tvoji strani. Nekateri kanali (npr. Google Vacation Rentals) zahtevajo vsaj 8 fotografij, manj kot 5 ponudbo popolnoma blokira - več je bolje.'],
+    'photos_legend' => ['en' => 'Photos', 'sl' => 'Fotografije'],
+    'photos_hint' => ['en' => 'Upload photos directly below, or (if you already have them public somewhere) paste URLs instead - either works, you don\'t need your own website. Some channels (e.g. Google Vacation Rentals) require at least 8 photos, with under 5 blocking the listing outright - more is better.', 'sl' => 'Fotografije naloži neposredno spodaj, ali (če jih že imaš javno objavljene) prilepi URL-je namesto tega - oboje deluje, lastne spletne strani ne potrebuješ. Nekateri kanali (npr. Google Vacation Rentals) zahtevajo vsaj 8 fotografij, manj kot 5 ponudbo popolnoma blokira - več je bolje.'],
+    'photos_upload_label' => ['en' => 'Upload photos (JPG/PNG/WEBP, max 8 MB each)', 'sl' => 'Naloži fotografije (JPG/PNG/WEBP, največ 8 MB vsaka)'],
+    'photos_url_fallback_label' => ['en' => 'Or paste photo URLs (leave extra rows blank)', 'sl' => 'Ali prilepi URL-je fotografij (dodatne vrstice pusti prazne)'],
     'photo_url_label' => ['en' => 'Photo URL', 'sl' => 'URL fotografije'],
     'google_legend' => ['en' => 'Google Vacation Rentals (optional)', 'sl' => 'Google Vacation Rentals (opcijsko)'],
     'google_hint' => [
@@ -132,7 +135,36 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $invite !== null) {
     }
     $sticky['units'] = $units;
 
+    // Uploaded files (2026-12-10) - for prospects with no web presence of
+    // their own to host "already public" photo URLs on (unlike CM-software
+    // installations, which already have their own public media folder).
+    // Saved to a temporary, unguessable-filename public folder on the Relay
+    // itself (signup_photo_upload.php) - only needs to survive until Channex
+    // fetches+copies it at approval time (confirmed via Channex's own Create
+    // Photo API docs), cleaned up right after, with a stale-file safety-net
+    // cron for anything that never reaches approval.
+    $uploadedFiles = $_FILES['photo_file'] ?? null;
+    $uploadedUrls = [];
+    if (is_array($uploadedFiles) && is_array($uploadedFiles['error'] ?? null)) {
+        foreach ($uploadedFiles['error'] as $i => $err) {
+            $singleFile = [
+                'name' => $uploadedFiles['name'][$i] ?? '',
+                'type' => $uploadedFiles['type'][$i] ?? '',
+                'tmp_name' => $uploadedFiles['tmp_name'][$i] ?? '',
+                'error' => $err,
+                'size' => $uploadedFiles['size'][$i] ?? 0,
+            ];
+            $savedUrl = relay_signup_photo_save($singleFile);
+            if ($savedUrl !== null) {
+                $uploadedUrls[] = $savedUrl;
+            }
+        }
+    }
+
     $photos = [];
+    foreach ($uploadedUrls as $uploadedUrl) {
+        $photos[] = ['url' => $uploadedUrl, 'position' => count($photos)];
+    }
     for ($i = 0; $i < 10; $i++) {
         $photoUrl = trim((string)($_POST['photo_url'][$i] ?? ''));
         if ($photoUrl === '' || !filter_var($photoUrl, FILTER_VALIDATE_URL)) {
@@ -266,7 +298,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $invite !== null) {
       <div class="warn"><?= h($error) ?></div>
     <?php endforeach; ?>
 
-    <form method="post">
+    <form method="post" enctype="multipart/form-data">
       <input type="hidden" name="form_loaded_at" value="">
       <div class="honeypot">
         <label for="website"><?= h(t('honeypot_label', $lang, $T)) ?></label>
@@ -318,6 +350,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $invite !== null) {
       <fieldset>
         <legend><?= h(t('photos_legend', $lang, $T)) ?></legend>
         <p class="hint"><?= h(t('photos_hint', $lang, $T)) ?></p>
+        <label for="photo_file"><?= h(t('photos_upload_label', $lang, $T)) ?></label>
+        <input type="file" id="photo_file" name="photo_file[]" accept="image/jpeg,image/png,image/webp" multiple style="margin-bottom:10px;">
+        <label style="margin-top:14px;"><?= h(t('photos_url_fallback_label', $lang, $T)) ?></label>
         <?php for ($i = 0; $i < 10; $i++):
           $existingPhoto = $sticky['photos'][$i] ?? null;
         ?>
@@ -408,42 +443,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $invite !== null) {
     </form>
   <?php endif; ?>
 </div>
-<script>
-  // Server-side min-fill-time check (api/v1/signup/request.php) compares
-  // against this - set once, at load, not on submit.
-  document.querySelector('input[name=form_loaded_at]').value = Date.now();
-
-  // Live preview only - mirrors relay_calculate_connection_pricing() in
-  // src/signup/signup_lib.php. The actual stored price is always
-  // recomputed server-side from the submitted unit count in
-  // api/v1/signup/request.php, never trusted from here.
-  function calculatePricingPreview() {
-    var rows = document.querySelectorAll('input[name^="unit_title"]');
-    var unitCount = 0;
-    rows.forEach(function (titleInput, i) {
-      var rateInput = document.querySelector('input[name="unit_rate[' + i + ']"]');
-      if (titleInput.value.trim() !== '' && rateInput && rateInput.value.trim() !== '') {
-        unitCount++;
-      }
-    });
-
-    var oneTime = unitCount > 0 ? 30 + Math.max(0, unitCount - 1) * 3 : 0;
-    var tiers = [[3, 3.00], [3, 2.55], [4, 2.10], [Infinity, 1.65]];
-    var remaining = unitCount;
-    var monthly = 0;
-    for (var t = 0; t < tiers.length && remaining > 0; t++) {
-      var take = Math.min(remaining, tiers[t][0]);
-      monthly += take * tiers[t][1];
-      remaining -= take;
-    }
-
-    document.getElementById('pricing_one_time').textContent = '€' + oneTime.toFixed(2);
-    document.getElementById('pricing_monthly').textContent = '€' + monthly.toFixed(2);
-  }
-  document.querySelectorAll('input[name^="unit_title"], input[name^="unit_rate"]').forEach(function (el) {
-    el.addEventListener('input', calculatePricingPreview);
-  });
-  calculatePricingPreview();
-</script>
+<script src="signup.js"></script>
 </body>
 </html>
