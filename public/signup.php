@@ -74,6 +74,11 @@ $T = [
     'google_timezone_label' => ['en' => 'Timezone (e.g. Europe/Bratislava)', 'sl' => 'Časovni pas (npr. Europe/Ljubljana)'],
     'google_facilities_label' => ['en' => 'Facilities (comma-separated, e.g. WiFi, Parking)', 'sl' => 'Ugodnosti (ločene z vejico, npr. WiFi, Parkirišče)'],
     'google_cancellation_policy_label' => ['en' => 'Cancellation policy (plain text)', 'sl' => 'Pravila odpovedi (prosto besedilo)'],
+    'google_own_booking_engine_checkbox' => ['en' => 'Redirect Google bookers to my own booking page instead of Channex\'s built-in one', 'sl' => 'Google naj goste preusmeri na mojo lastno rezervacijsko stran namesto na Channexov vgrajen sistem'],
+    'google_booking_link_label' => [
+        'en' => 'Your booking page URL template (use Channex\'s placeholder tokens, e.g. ?from=(CHECKIN_DATE)&to=(CHECKOUT_DATE) - see your confirmation email for the full token list)',
+        'sl' => 'Predloga URL-ja tvoje rezervacijske strani (uporabi Channexove rezervirane oznake, npr. ?from=(CHECKIN_DATE)&to=(CHECKOUT_DATE) - celoten seznam oznak je v potrditvenem e-mailu)',
+    ],
     'unit_title_label' => ['en' => 'Title', 'sl' => 'Naziv'],
     'unit_occ_label' => ['en' => 'Max adults', 'sl' => 'Maks. odraslih'],
     'unit_rate_label' => ['en' => 'Starting rate / night', 'sl' => 'Začetna cena / noč'],
@@ -194,6 +199,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $invite !== null) {
         'wanted' => !empty($_POST['google_wanted']),
         'phone' => (string)($_POST['google_phone'] ?? ''),
         'website' => (string)($_POST['google_website'] ?? ''),
+        // Collect-only, same as every other Google field here - a human
+        // operator applies this manually via
+        // ChannexAdapter::setGoogleBookingLink() during review (see that
+        // method's own doc comment for the real PUT-wipe/500 gotchas found
+        // wiring this up live, 2026-12-13). Not auto-provisioned.
+        'own_booking_engine' => !empty($_POST['google_own_booking_engine']),
+        'booking_link' => (string)($_POST['google_booking_link'] ?? ''),
         'latitude' => (string)($_POST['google_lat'] ?? ''),
         'longitude' => (string)($_POST['google_lng'] ?? ''),
         'timezone' => (string)($_POST['google_timezone'] ?? ''),
@@ -390,6 +402,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $invite !== null) {
             <input type="text" id="google_website" name="google_website" value="<?= h($sticky['google']['website'] ?? '') ?>">
           </div>
         </div>
+        <label class="chk">
+          <input type="checkbox" name="google_own_booking_engine" <?= !empty($sticky['google']['own_booking_engine']) ? 'checked' : '' ?>>
+          <?= h(t('google_own_booking_engine_checkbox', $lang, $T)) ?>
+        </label>
+        <label for="google_booking_link"><?= h(t('google_booking_link_label', $lang, $T)) ?></label>
+        <input type="text" id="google_booking_link" name="google_booking_link" value="<?= h($sticky['google']['booking_link'] ?? '') ?>">
         <div class="grid2">
           <div>
             <label for="google_lat"><?= h(t('google_lat_label', $lang, $T)) ?></label>

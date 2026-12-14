@@ -29,6 +29,10 @@ This only ever queues a submission for human review - it never touches Channex d
 
 No website or hosting of your own to put photo URLs on? The signup form itself accepts direct file uploads (JPG/PNG/WEBP) - CM Relay hosts them temporarily under an unguessable address purely to hand them to the channel provider, then deletes its own copy once the channel provider has fetched and stored its own, confirmed directly against its own API documentation ("the image is fetched and copied into storage"). Nothing about the connection depends on that temporary address staying reachable afterward.
 
+### Google Hotel Ads (optional, requested at signup)
+
+The signup form has an optional Google Vacation Rentals section - beyond the extra property details Google itself requires (phone, website, location, timezone, a cancellation policy, at least one facility, 8+ photos), it also asks whether you want Google to send shoppers straight to your own booking page instead of completing the booking inside Channex/Google ("Free Booking Links" mode). If requested, an operator sets this up for you with your own booking-page URL template (Channex's own placeholder tokens - checkin/checkout dates, nights, adults, currency - get filled in automatically on each click). Like every other Google field here, this is reviewed and applied by a human, not auto-provisioned from the form submission.
+
 ### Pricing
 
 Computed from real unit count, not negotiated case by case - the same table applies to every participant:
