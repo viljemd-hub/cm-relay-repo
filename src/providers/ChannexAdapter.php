@@ -774,14 +774,24 @@ final class ChannexAdapter implements CmConnectivityProviderAdapter
      * A webhook's own payload is deliberately NOT trusted as authoritative
      * (Channex's own docs: "consider webhooks as triggers to pull current
      * state" - delivery order isn't guaranteed). For booking_* events, this
-     * is the real read: GET /booking_revisions/feed?filter[property_id]=X,
-     * one page (Channex's own default page size).
+     * is the real read: GET /booking_revisions/feed, one page (Channex's
+     * own default page size).
+     *
+     * $propertyId left null by default (2026-12-14, per Channex's own
+     * security/rate-limit notice, email from Evan, received ~3 weeks before
+     * this change): "If you call the booking revisions feed once per
+     * property, make one call without filter[property_id] instead." Passing
+     * a property_id here still works (kept for callers who genuinely only
+     * ever care about one property) but inbound_worker.php now deliberately
+     * calls this WITHOUT a property filter once per run and matches pending
+     * events against the single unfiltered page locally, instead of one
+     * filtered call per property/event like before.
      */
-    public function fetchBookingRevisions(string $propertyId): ProviderResult
+    public function fetchBookingRevisions(?string $propertyId = null): ProviderResult
     {
-        return $this->request('GET', '/booking_revisions/feed?' . http_build_query([
-            'filter' => ['property_id' => $propertyId],
-        ]));
+        $query = $propertyId !== null ? ['filter' => ['property_id' => $propertyId]] : [];
+        $path = '/booking_revisions/feed' . ($query !== [] ? '?' . http_build_query($query) : '');
+        return $this->request('GET', $path);
     }
 
     /**

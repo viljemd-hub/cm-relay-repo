@@ -55,6 +55,15 @@ $bookingEventTypes = ['booking_new', 'booking_modification', 'booking_cancellati
 $processed = 0;
 $failed = 0;
 
+// Fetched lazily, once per run, WITHOUT a property filter - per Channex's
+// own 2026-12 rate-limit notice ("if you call the booking revisions feed
+// once per property, make one call without filter[property_id] instead").
+// Every pending booking_* event across every installation this run is
+// matched against this single page locally (by booking_id), rather than
+// each triggering its own filtered call like before.
+$allRevisions = null;
+$allRevisionsFetchFailed = false;
+
 foreach ($installations as $installation) {
     $queue = relay_installation_queue_db($installation['id']);
     $pending = $queue->query('SELECT * FROM events WHERE status = "received" ORDER BY created_at ASC')
@@ -65,21 +74,33 @@ foreach ($installations as $installation) {
         $propertyId = (string)($webhookBody['property_id'] ?? '');
 
         if (in_array($event['type'], $bookingEventTypes, true)) {
-            if (!relay_rate_limit_ok('channex', 20)) {
-                continue; // leave pending, worker's next run picks it up
-            }
-            relay_rate_limit_record_call('channex');
+            if ($allRevisions === null && !$allRevisionsFetchFailed) {
+                if (!relay_rate_limit_ok('channex', 20)) {
+                    continue; // leave pending, worker's next run picks it up
+                }
+                relay_rate_limit_record_call('channex');
 
-            $result = $adapter->fetchBookingRevisions($propertyId);
-            if (!$result->ok) {
+                $result = $adapter->fetchBookingRevisions();
+                if ($result->ok) {
+                    $allRevisions = $result->data['data'] ?? [];
+                } else {
+                    $allRevisionsFetchFailed = true;
+                    $queue->prepare('UPDATE events SET delivery_attempts = delivery_attempts + 1, next_retry_at = ? WHERE id = ?')
+                        ->execute([gmdate('c', time() + 300), $event['id']]);
+                    $failed++;
+                    echo "FAIL installation={$installation['installation_uuid']} event={$event['id']} fetch_error={$result->error}\n";
+                    continue;
+                }
+            } elseif ($allRevisionsFetchFailed) {
                 $queue->prepare('UPDATE events SET delivery_attempts = delivery_attempts + 1, next_retry_at = ? WHERE id = ?')
                     ->execute([gmdate('c', time() + 300), $event['id']]);
                 $failed++;
-                echo "FAIL installation={$installation['installation_uuid']} event={$event['id']} fetch_error={$result->error}\n";
                 continue;
             }
 
-            $revisions = $result->data['data'] ?? [];
+            $revisions = array_values(array_filter($allRevisions, static function (array $candidate) use ($propertyId): bool {
+                return $propertyId === '' || ($candidate['attributes']['property_id'] ?? '') === $propertyId;
+            }));
             $wantedBookingId = (string)($webhookBody['payload']['booking_id'] ?? '');
             $revision = null;
             foreach ($revisions as $candidate) {
@@ -110,6 +131,12 @@ foreach ($installations as $installation) {
                 if ($cmUnitId !== null) {
                     break;
                 }
+            }
+            // rooms[] is sometimes empty (observed on a booking_cancellation,
+            // 2026-10-29) - fall back to the installation's single mapped
+            // unit when there is no ambiguity (see function docblock).
+            if ($cmUnitId === null) {
+                $cmUnitId = relay_lookup_cm_unit_single_fallback($installation['id'], 'channex');
             }
 
             $normalized = [
