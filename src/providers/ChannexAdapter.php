@@ -60,10 +60,24 @@ require_once __DIR__ . '/../db/registry.php';
 
 final class ChannexAdapter implements CmConnectivityProviderAdapter
 {
-    private const BASE_URL = 'https://app.channex.io/api/v1';
+    private const PRODUCTION_BASE_URL = 'https://app.channex.io/api/v1';
 
+    private readonly string $baseUrl;
+
+    /**
+     * $baseUrl was a hardcoded constant until 2026-12-15 - a real bug found
+     * building the staging environment: every call silently went to
+     * production (app.channex.io) regardless of which API key was
+     * configured, so a staging instance's channex_production.json holding a
+     * staging.channex.io key just got "Unauthorized" from production
+     * instead of ever reaching staging at all. Now reads
+     * RELAY_CHANNEX_BASE_URL from the environment (set per-vhost, same
+     * SetEnv convention already used for RELAY_PRIVATE_ROOT) and falls back
+     * to production so every existing deployment keeps working unchanged.
+     */
     public function __construct(private readonly string $apiKey)
     {
+        $this->baseUrl = rtrim((string)(getenv('RELAY_CHANNEX_BASE_URL') ?: self::PRODUCTION_BASE_URL), '/');
     }
 
     /**
@@ -568,6 +582,18 @@ final class ChannexAdapter implements CmConnectivityProviderAdapter
         return $this->request('GET', '/channels?' . http_build_query(['filter' => ['property_id' => $propertyId]]));
     }
 
+    /** Raw room_type attributes (title, count_of_rooms, occupancy, ...) - read-only. */
+    public function getRoomType(string $roomTypeId): ProviderResult
+    {
+        return $this->request('GET', '/room_types/' . urlencode($roomTypeId));
+    }
+
+    /** Raw property attributes (title, address, ...) - read-only. */
+    public function getProperty(string $propertyId): ProviderResult
+    {
+        return $this->request('GET', '/properties/' . urlencode($propertyId));
+    }
+
     /**
      * Returns every rate_plan_id Channex currently has for this room_type -
      * including channel-auto-created "derived" ones (is_derived=true, empty
@@ -827,7 +853,7 @@ final class ChannexAdapter implements CmConnectivityProviderAdapter
 
     private function request(string $method, string $path, ?array $body = null): ProviderResult
     {
-        $ch = curl_init(self::BASE_URL . $path);
+        $ch = curl_init($this->baseUrl . $path);
         $headers = ['user-api-key: ' . $this->apiKey, 'Content-Type: application/json'];
 
         curl_setopt_array($ch, [
