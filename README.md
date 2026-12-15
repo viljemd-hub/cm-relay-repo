@@ -79,6 +79,7 @@ This is still a young, fast-moving project — the Relay exists to make a specif
 ## Related projects
 
 - [channel-manager](https://github.com/viljemd-hub/channel-manager) — CM Free, the self-hosted reservation manager this Relay exists to support.
+- [esp-powerguard](https://github.com/viljemd-hub/esp-powerguard) — the self-hosted, no-cloud watchdog hardware/firmware actually protecting a real CM Relay deployment's uptime (power-cycles a frozen server, and can trigger a DNS failover to a standby mirror at a separate location).
 
 ## License
 
