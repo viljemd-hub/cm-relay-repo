@@ -49,23 +49,38 @@ function relay_write_mapping(PDO $db, string $installationId, array $fields): ar
             ->execute([$fields['provider'], $fields['provider_property_id'], $propId]);
     }
 
-    $existingUnit = $db->prepare('SELECT id, price_corrector_pct FROM unit_mappings WHERE property_mapping_id = ? AND cm_unit_id = ? AND provider_rate_plan_id = ?');
+    $existingUnit = $db->prepare('SELECT id, price_corrector_pct, channel_label FROM unit_mappings WHERE property_mapping_id = ? AND cm_unit_id = ? AND provider_rate_plan_id = ?');
     $existingUnit->execute([$propId, $fields['cm_unit_id'], $fields['provider_rate_plan_id']]);
     $unitRow = $existingUnit->fetch(PDO::FETCH_ASSOC);
 
+    // channel_label (2026-12-07): was previously only ever set by one-off
+    // manual SQL edits (e.g. bin/add_booking_mapping_a1.php's sibling for
+    // the 'direct' row) - no caller of this shared writer could set it at
+    // all, a real gap discovered when A1's property was deleted/recreated
+    // and outbox_worker.php's direct_booking_new/cancel push silently
+    // found no channel_label='direct' mapping to register bookings
+    // against. Optional, same "preserve unless explicitly overridden"
+    // semantics as price_corrector_pct - null on insert if not given.
+    $channelLabel = array_key_exists('channel_label', $fields) ? $fields['channel_label'] : null;
+
     if ($unitRow === false) {
-        $priceCorrectorPct = isset($fields['price_corrector_pct']) ? (float)$fields['price_corrector_pct'] : 0.0;
+        // Default 25% (2026-12-07) - a brand-new channel mapping with no
+        // corrector costs the host real margin on every booking until a
+        // human remembers to set one via the Price Corrector UI; 25% is a
+        // safer starting assumption than 0%, adjust down per channel later.
+        $priceCorrectorPct = isset($fields['price_corrector_pct']) ? (float)$fields['price_corrector_pct'] : 25.0;
         $unitId = relay_uuid_v4();
         $db->prepare('
-            INSERT INTO unit_mappings (id, property_mapping_id, cm_unit_id, provider_room_type_id, provider_rate_plan_id, price_corrector_pct)
-            VALUES (?, ?, ?, ?, ?, ?)
-        ')->execute([$unitId, $propId, $fields['cm_unit_id'], $fields['provider_room_type_id'], $fields['provider_rate_plan_id'], $priceCorrectorPct]);
+            INSERT INTO unit_mappings (id, property_mapping_id, cm_unit_id, provider_room_type_id, provider_rate_plan_id, price_corrector_pct, channel_label)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        ')->execute([$unitId, $propId, $fields['cm_unit_id'], $fields['provider_room_type_id'], $fields['provider_rate_plan_id'], $priceCorrectorPct, $channelLabel]);
     } else {
         $unitId = $unitRow['id'];
         $priceCorrectorPct = isset($fields['price_corrector_pct']) ? (float)$fields['price_corrector_pct'] : (float)$unitRow['price_corrector_pct'];
+        $channelLabel = array_key_exists('channel_label', $fields) ? $fields['channel_label'] : $unitRow['channel_label'];
         $db->prepare('
-            UPDATE unit_mappings SET provider_room_type_id = ?, provider_rate_plan_id = ?, price_corrector_pct = ? WHERE id = ?
-        ')->execute([$fields['provider_room_type_id'], $fields['provider_rate_plan_id'], $priceCorrectorPct, $unitId]);
+            UPDATE unit_mappings SET provider_room_type_id = ?, provider_rate_plan_id = ?, price_corrector_pct = ?, channel_label = ? WHERE id = ?
+        ')->execute([$fields['provider_room_type_id'], $fields['provider_rate_plan_id'], $priceCorrectorPct, $channelLabel, $unitId]);
     }
 
     relay_audit('mapping.create', 'unit_mapping', $unitId, $installationId);

@@ -133,6 +133,15 @@ if ($authed && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $result = relay_approve_channex_request($requestId);
         if (!empty($result['ok'])) {
             $notice = 'Approved - the installation will see it next time it checks request status.';
+            $photoErrorNotes = [];
+            foreach (($result['result']['units'] ?? []) as $approvedUnit) {
+                foreach (($approvedUnit['photo_errors'] ?? []) as $pe) {
+                    $photoErrorNotes[] = ($approvedUnit['cm_unit_id'] ?? '?') . ': ' . ($pe['url'] ?? '?') . ' - ' . ($pe['error'] ?? '?');
+                }
+            }
+            if ($photoErrorNotes) {
+                $notice .= ' Property/unit created OK, but ' . count($photoErrorNotes) . ' bundled photo(s) failed to attach: ' . implode(' | ', $photoErrorNotes);
+            }
         } else {
             $error = 'Could not approve: ' . (string)($result['error'] ?? '?');
         }
@@ -356,6 +365,27 @@ if ($authed) {
             - <?= h($row['signer_name']) ?> &lt;<?= h($row['signer_email']) ?>&gt;
             <br><span style="color:#9aa1ab; font-size:.8rem;">submitted <?= h($row['created_at']) ?>, IP <?= h($row['ip_address']) ?>, <?= (int)$row['unit_count'] ?> unit(s)</span>
             <br><span class="mono" style="display:inline-block; margin-top:6px;">One-time: &euro;<?= number_format($pricing['one_time_eur'], 2) ?> &middot; Monthly: &euro;<?= number_format($pricing['monthly_eur'], 2) ?></span>
+            <?php
+            // Photo preview before approval (2026-12-10, same reasoning as
+            // the CM-installation branch below) - an external signup's
+            // payload carries a flat photos[] array (see public/signup.php),
+            // not per-unit like properties/request.php's kind='provision'.
+            $signupPhotoUrls = [];
+            foreach (($row['payload']['photos'] ?? []) as $signupPhoto) {
+                if (!empty($signupPhoto['url'])) {
+                    $signupPhotoUrls[] = (string)$signupPhoto['url'];
+                }
+            }
+            ?>
+            <?php if ($signupPhotoUrls): ?>
+              <div style="display:flex; flex-wrap:wrap; gap:8px; margin:8px 0;">
+                <?php foreach ($signupPhotoUrls as $signupPhotoUrl): ?>
+                  <a href="<?= h($signupPhotoUrl) ?>" target="_blank" rel="noopener">
+                    <img src="<?= h($signupPhotoUrl) ?>" loading="lazy" style="height:90px; width:120px; object-fit:cover; border-radius:6px; border:1px solid #2a2f3a;" alt="">
+                  </a>
+                <?php endforeach; ?>
+              </div>
+            <?php endif; ?>
             <pre><?= h(json_encode($row['payload'], JSON_PRETTY_PRINT)) ?></pre>
             <form method="post" data-confirm="Approve and provision this on Channex?">
         <input type="hidden" name="page_token" value="<?= h(relay_queue_page_token()) ?>">
@@ -368,6 +398,35 @@ if ($authed) {
             <strong>CM installation - <?= h($row['cm_property_id']) ?></strong>
             <span class="type-badge cm">cm installation - <?= h($row['kind']) ?></span>
             <br><span style="color:#9aa1ab; font-size:.8rem;">edition <?= h($row['edition']) ?> <?= h($row['cm_version']) ?>, locale <?= h($row['locale']) ?>, submitted <?= h($row['created_at']) ?></span>
+            <?php
+            // Photo preview BEFORE approval (2026-12-09) - lets the operator
+            // actually look at the submitted photos (part of judging who
+            // this customer really is) while the request is still plain
+            // structured data, not after Channex calls have already fired.
+            // Only 'provision' kind requests carry a units[].photos[] array
+            // (see properties/request.php's payload shape); a lone
+            // kind='photo' request's own single url is shown the same way.
+            $reviewPhotoUrls = [];
+            if (($row['kind'] ?? '') === 'photo' && !empty($row['payload']['url'])) {
+                $reviewPhotoUrls[] = (string)$row['payload']['url'];
+            }
+            foreach (($row['payload']['units'] ?? []) as $reviewUnit) {
+                foreach (($reviewUnit['photos'] ?? []) as $reviewPhoto) {
+                    if (!empty($reviewPhoto['url'])) {
+                        $reviewPhotoUrls[] = (string)$reviewPhoto['url'];
+                    }
+                }
+            }
+            ?>
+            <?php if ($reviewPhotoUrls): ?>
+              <div style="display:flex; flex-wrap:wrap; gap:8px; margin:8px 0;">
+                <?php foreach ($reviewPhotoUrls as $reviewPhotoUrl): ?>
+                  <a href="<?= h($reviewPhotoUrl) ?>" target="_blank" rel="noopener">
+                    <img src="<?= h($reviewPhotoUrl) ?>" loading="lazy" style="height:90px; width:120px; object-fit:cover; border-radius:6px; border:1px solid #2a2f3a;" alt="">
+                  </a>
+                <?php endforeach; ?>
+              </div>
+            <?php endif; ?>
             <pre><?= h(json_encode($row['payload'], JSON_PRETTY_PRINT)) ?></pre>
             <form method="post" style="display:inline-block; margin-right:8px;" data-confirm="Approve and provision this on Channex?">
         <input type="hidden" name="page_token" value="<?= h(relay_queue_page_token()) ?>">
