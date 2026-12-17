@@ -675,95 +675,28 @@ foreach ($installations as $installation) {
         }
     }
 
-    // --- direct_booking_new / direct_booking_cancel: registers a direct
-    // (website/admin) reservation as a real Channex booking via the
-    // Booking CRS API, under the unit's "direct" (channel_label='direct')
-    // rate plan specifically - never the OTA-corrector plans, those
-    // already have their own bookings pushed by Channex itself. Without
-    // this, Channex's own analytics/booking list never showed direct
-    // reservations at all, only an availability closure (2026-11-16). ---
-    $pendingDirectBookings = $queue->query('SELECT * FROM commands WHERE status = "pending" AND reason IN ("direct_booking_new", "direct_booking_cancel") ORDER BY created_at ASC')
+    // --- direct_booking_new / direct_booking_cancel: previously tried to
+    // register a direct (website/admin) reservation as a real Channex
+    // booking via the Booking CRS API (POST /bookings), so it would show
+    // up in Channex's own booking list/analytics too, not just as an
+    // availability closure. Channex support (Evan, 2026-12-17) confirmed
+    // CRS is a staging/testing-only feature, not available in production -
+    // every attempt here was doomed to fail with a bare 403 Forbidden
+    // regardless of mapping/rate-plan correctness (confirmed: zero
+    // bookings were ever actually registered for A1 this way). Nothing
+    // about double-booking safety depends on this - the regular
+    // price/availability/min_stays push already reflects every occupancy
+    // change, including a new direct booking's blocked dates, on every
+    // cron cycle. The only thing lost by not calling Channex here is the
+    // cosmetic "shows up in Channex's own booking list" benefit - so
+    // these commands are now a pure no-op, marked sent immediately. ---
+    $pendingDirectBookings = $queue->query('SELECT id, unit, reason FROM commands WHERE status = "pending" AND reason IN ("direct_booking_new", "direct_booking_cancel") ORDER BY created_at ASC')
         ->fetchAll(PDO::FETCH_ASSOC);
 
     foreach ($pendingDirectBookings as $command) {
-        if (!relay_rate_limit_ok('channex', 20)) {
-            $skippedRateLimit++;
-            continue;
-        }
-
-        $mappings = relay_lookup_unit_mappings($installation['id'], (string)$command['unit']);
-        $directMapping = null;
-        foreach ($mappings as $m) {
-            if (($m['channel_label'] ?? '') === 'direct') {
-                $directMapping = $m;
-                break;
-            }
-        }
-        if ($directMapping === null) {
-            $skippedNoMapping++;
-            continue;
-        }
-
-        $payload = json_decode((string)$command['payload'], true) ?? [];
-        $reservationCode = (string)($payload['reservation_id'] ?? '');
-        if ($reservationCode === '') {
-            markFailed($queue, [$command['id']], 'missing_reservation_id');
-            continue;
-        }
-
-        $pricePerNight = is_array($payload['nights_prices'] ?? null) ? $payload['nights_prices'] : [];
-        $guest = is_array($payload['guest'] ?? null) ? $payload['guest'] : [];
-        $occupancy = is_array($payload['occupancy'] ?? null) ? $payload['occupancy'] : ['adults' => 2, 'children' => 0, 'infants' => 0];
-
-        $bookingPayload = [
-            'property_id' => $directMapping['provider_property_id'],
-            'ota_reservation_code' => $reservationCode,
-            'ota_name' => 'Offline',
-            'arrival_date' => (string)($payload['arrival_date'] ?? ''),
-            'departure_date' => (string)($payload['departure_date'] ?? ''),
-            'currency' => (string)($payload['currency'] ?? 'EUR'),
-            'customer' => [
-                'name' => (string)($guest['name'] ?? ''),
-                'surname' => (string)($guest['surname'] ?? ''),
-                'mail' => (string)($guest['email'] ?? ''),
-                'phone' => (string)($guest['phone'] ?? ''),
-            ],
-            'rooms' => [[
-                'room_type_id' => $directMapping['provider_room_type_id'],
-                'rate_plan_id' => $directMapping['provider_rate_plan_id'],
-                'days' => $pricePerNight,
-                'occupancy' => $occupancy,
-                'guests' => [['name' => (string)($guest['name'] ?? ''), 'surname' => (string)($guest['surname'] ?? '')]],
-            ]],
-        ];
-
-        relay_rate_limit_record_call('channex');
-
-        if ($command['reason'] === 'direct_booking_new') {
-            $result = $adapter->createBooking($bookingPayload);
-        } else {
-            $lookup = $adapter->findBookingByReservationCode($directMapping['provider_property_id'], $reservationCode);
-            $channexBookingId = $lookup->ok ? ($lookup->data['data'][0]['id'] ?? null) : null;
-            if ($channexBookingId === null) {
-                // Nothing to cancel on Channex's side (never pushed, or
-                // the async create hadn't landed yet) - not a failure,
-                // just nothing to do.
-                markSent($queue, [$command['id']]);
-                $pushed++;
-                echo "OK  installation={$installation['installation_uuid']} unit={$command['unit']} reason=direct_booking_cancel code=$reservationCode (not_found_on_channex)\n";
-                continue;
-            }
-            $result = $adapter->cancelBooking((string)$channexBookingId, $bookingPayload);
-        }
-
-        if ($result->ok) {
-            markSent($queue, [$command['id']]);
-            $pushed++;
-            echo "OK  installation={$installation['installation_uuid']} unit={$command['unit']} reason={$command['reason']} code=$reservationCode\n";
-        } else {
-            markFailed($queue, [$command['id']], (string)$result->error);
-            echo "FAIL installation={$installation['installation_uuid']} unit={$command['unit']} reason={$command['reason']} error={$result->error}\n";
-        }
+        markSent($queue, [$command['id']]);
+        $pushed++;
+        echo "OK  installation={$installation['installation_uuid']} unit={$command['unit']} reason={$command['reason']} (no-op, Channex CRS not available in production)\n";
     }
 }
 
