@@ -56,7 +56,7 @@ Example: a 20-unit property works out to 3×€3.00 + 3×€2.55 + 4×€2.10 + 
 
 The table above is per property. How a second (and third, ...) property is billed depends on what kind of participant you are - the two real shapes seen so far:
 
-- **Independent PMS vendor, separately-paying clients** (e.g. a hotel-PMS vendor whose own hotel customers each pay their own bill): every property gets its own independent degressive tier starting back at the 1st unit, and its own one-time connection fee. Each property is, commercially, a separate relationship - CM Relay just happens to see them through the same API participant.
+- **Independent PMS vendor, separately-paying clients** (also referred to as the **Business Plan** - e.g. a hotel-PMS vendor whose own hotel customers each pay their own bill): every property gets its own independent degressive tier starting back at the 1st unit, and its own one-time connection fee. Each property is, commercially, a separate relationship - CM Relay just happens to see them through the same API participant.
 - **Local aggregator/manager, one commercial relationship** (e.g. a local manager onboarding several neighbouring owners' properties under their own single contract with CM Relay, each owner's unit staying its own Channex property for address/listing accuracy): **Pilot Package** - one one-time connection fee ever (not per property), and the degressive per-unit table continues cumulatively across the whole portfolio as one growing total, rather than restarting at tier 1 for every new property. Available up to **5 properties** under Pilot terms; beyond that, get in touch to agree revised terms as the portfolio grows.
 
 Which mode applies is agreed at signup, not inferred automatically - say which shape describes you when you reach out.
@@ -106,6 +106,8 @@ A background worker drains this queue and pushes to the channel provider, respec
 Availability is keyed by room type (shared across every rate plan on that room); price and restrictions are keyed per rate plan, so independently-priced plans genuinely differ.
 
 **For a room type with more than one physical room** (`count_of_rooms` > 1 on the mapping - a hotel's "Standard Double" category pooling, say, 10 interchangeable rooms), `payload.availability` for `reason: "availability"` is not open/closed - it's **how many of those rooms are still free on that date**, passed straight through to the channel provider's own ARI endpoint. CM Relay never sees or assigns individual physical rooms; it only relays whatever count your own system computes. Deciding *which* specific room a given guest ends up in is entirely your side's job - the same way a single vacation-rental listing handles an extra guest joining an existing booking (same reservation, same price, no separate "room" to track) purely through its own guest registry and tourist-tax bookkeeping, never through the channel-manager layer at all.
+
+This is what the [CM Relay Hotel Upgrade](https://apartmamatevz.si/journal/posts/2026-12-17-hotel-cm-relay.html) announcement refers to - a small hotel or boutique property (typically up to ~50 rooms across 3-4 categories) runs the same CM Relay connection a single-unit vacation rental does, just with `count_of_rooms` > 1 on its room-type mappings.
 
 ### Occupancy-based pricing (different price per guest count)
 
