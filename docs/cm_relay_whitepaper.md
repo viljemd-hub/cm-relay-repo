@@ -52,6 +52,15 @@ Plus a one-time connection fee: €30 (property + first unit) + €3/additional 
 
 Example: a 20-unit property works out to 3×€3.00 + 3×€2.55 + 4×€2.10 + 10×€1.65 = **€41.55/month**, plus a one-time €87 connection fee.
 
+### Multiple properties under one participant
+
+The table above is per property. How a second (and third, ...) property is billed depends on what kind of participant you are - the two real shapes seen so far:
+
+- **Independent PMS vendor, separately-paying clients** (e.g. a hotel-PMS vendor whose own hotel customers each pay their own bill): every property gets its own independent degressive tier starting back at the 1st unit, and its own one-time connection fee. Each property is, commercially, a separate relationship - CM Relay just happens to see them through the same API participant.
+- **Local aggregator/manager, one commercial relationship** (e.g. a local manager onboarding several neighbouring owners' properties under their own single contract with CM Relay, each owner's unit staying its own Channex property for address/listing accuracy): **Pilot Package** - one one-time connection fee ever (not per property), and the degressive per-unit table continues cumulatively across the whole portfolio as one growing total, rather than restarting at tier 1 for every new property. Available up to **5 properties** under Pilot terms; beyond that, get in touch to agree revised terms as the portfolio grows.
+
+Which mode applies is agreed at signup, not inferred automatically - say which shape describes you when you reach out.
+
 ## Authentication
 
 Every endpoint below (except signup) requires:
