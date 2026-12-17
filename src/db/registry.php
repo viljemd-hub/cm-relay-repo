@@ -298,7 +298,20 @@ function relay_registry_migrate(PDO $pdo): void
     // admin/cm_connector.php (plan/price/contract_ref/email/notes), so the
     // external signup's agreement step writes to one conceptual place.
     $entitlementCols = array_column($pdo->query('PRAGMA table_info(service_entitlements)')->fetchAll(PDO::FETCH_ASSOC), 'name');
-    foreach (['price_eur_month' => 'TEXT', 'contract_ref' => 'TEXT', 'relay_account_email' => 'TEXT', 'notes' => 'TEXT'] as $col => $type) {
+    foreach (['price_eur_month' => 'TEXT', 'contract_ref' => 'TEXT', 'relay_account_email' => 'TEXT', 'notes' => 'TEXT',
+        // cm_property_id (2026-12-12): pricing was originally "one installation
+        // = one property" (external signup's own first-and-only property) -
+        // real gap found via a genuine multi-property PMS prospect (RoTel/
+        // Hotel Blox): a single API-only installation/bearer-token can
+        // legitimately onboard MULTIPLE separate real-world properties over
+        // time (each its own cm_property_id via properties/request.php), and
+        // each one must restart the degressive per-unit tier from scratch -
+        // lumping all of a PMS's clients' units into one installation-wide
+        // count would hand a multi-property integrator a steep, unintended
+        // discount. One entitlement ROW per (installation_id, cm_property_id)
+        // from now on, see relay_record_property_entitlement().
+        'cm_property_id' => 'TEXT', 'unit_count' => 'INTEGER',
+    ] as $col => $type) {
         if (!in_array($col, $entitlementCols, true)) {
             $pdo->exec("ALTER TABLE service_entitlements ADD COLUMN $col $type");
         }
@@ -401,6 +414,18 @@ function relay_registry_migrate(PDO $pdo): void
         )
     ');
 
+    // price_adjustment_pct (2026-12-08): a signed percentage applied to the
+    // CM base price FIRST, before the channel's own price_corrector_pct
+    // (see unit_mappings) - the two are deliberately separate steps: this
+    // one is "what discount/markup does THIS specific cenik itself carry"
+    // (e.g. -15% for a weekly-discount rate), the channel one is "what does
+    // this channel's commission structure need added on top of that",
+    // applied in outbox_worker.php's custom-rate-plan price-push block.
+    $existingCrpCols = array_column($pdo->query('PRAGMA table_info(custom_rate_plan_requests)')->fetchAll(PDO::FETCH_ASSOC), 'name');
+    if (!in_array('price_adjustment_pct', $existingCrpCols, true)) {
+        $pdo->exec('ALTER TABLE custom_rate_plan_requests ADD COLUMN price_adjustment_pct REAL NOT NULL DEFAULT 0');
+    }
+
     // Filled only by bin/provision_custom_rate_plan.php (human-triggered) -
     // records which (channel, provider code) actually got its own dedicated
     // Channex rate_plan_id, so outbox_worker.php's restriction push can tell
@@ -421,20 +446,20 @@ function relay_registry_migrate(PDO $pdo): void
     ');
 }
 
-/** Upsert the CM-declared desired min_stay for one (channel, provider code) - called from outbox_worker.php's reason='custom_rate_plan' handling, never touches Channex. */
-function relay_custom_rate_plan_request_upsert(string $installationId, string $cmUnitId, string $channelLabel, string $code, string $label, int $minStay): void
+/** Upsert the CM-declared desired min_stay (+ optional price_adjustment_pct) for one (channel, provider code) - called from outbox_worker.php's reason='custom_rate_plan' handling, never touches Channex. */
+function relay_custom_rate_plan_request_upsert(string $installationId, string $cmUnitId, string $channelLabel, string $code, string $label, int $minStay, float $priceAdjustmentPct = 0.0): void
 {
     $db = relay_registry_db();
     $existing = $db->prepare('SELECT id FROM custom_rate_plan_requests WHERE installation_id = ? AND cm_unit_id = ? AND channel_label = ? AND provider_rate_plan_code = ?');
     $existing->execute([$installationId, $cmUnitId, $channelLabel, $code]);
     $id = $existing->fetchColumn();
     if ($id) {
-        $db->prepare('UPDATE custom_rate_plan_requests SET label = ?, min_stay = ?, updated_at = ? WHERE id = ?')
-            ->execute([$label, $minStay, gmdate('c'), $id]);
+        $db->prepare('UPDATE custom_rate_plan_requests SET label = ?, min_stay = ?, price_adjustment_pct = ?, updated_at = ? WHERE id = ?')
+            ->execute([$label, $minStay, $priceAdjustmentPct, gmdate('c'), $id]);
         return;
     }
-    $db->prepare('INSERT INTO custom_rate_plan_requests (id, installation_id, cm_unit_id, channel_label, provider_rate_plan_code, label, min_stay, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        ->execute([relay_uuid_v4(), $installationId, $cmUnitId, $channelLabel, $code, $label, $minStay, gmdate('c'), gmdate('c')]);
+    $db->prepare('INSERT INTO custom_rate_plan_requests (id, installation_id, cm_unit_id, channel_label, provider_rate_plan_code, label, min_stay, price_adjustment_pct, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        ->execute([relay_uuid_v4(), $installationId, $cmUnitId, $channelLabel, $code, $label, $minStay, $priceAdjustmentPct, gmdate('c'), gmdate('c')]);
 }
 
 /** Every declared request for an installation, with whether it's already provisioned on Channex - for a future admin review page. */
@@ -725,6 +750,15 @@ function relay_forget_installation(string $installationId): array
         $db->prepare('DELETE FROM property_mappings WHERE installation_id = ?')->execute([$installationId]);
         $db->prepare('DELETE FROM service_entitlements WHERE installation_id = ?')->execute([$installationId]);
         $db->prepare('DELETE FROM channex_requests WHERE installation_id = ?')->execute([$installationId]);
+        // external_direct-only rows (2026-12-10 fix) - this delete never
+        // exercised the FOREIGN KEY against these three tables before,
+        // since every "Forget" test case until now was a CM-software
+        // installation, which never has them. Found live while forgetting
+        // a real external-signup test row - SQLSTATE[23000] FOREIGN KEY
+        // constraint failed, silently never caught before.
+        $db->prepare('DELETE FROM signup_confirmations WHERE installation_id = ?')->execute([$installationId]);
+        $db->prepare('DELETE FROM external_consents WHERE installation_id = ?')->execute([$installationId]);
+        $db->prepare('DELETE FROM signup_invites WHERE installation_id = ?')->execute([$installationId]);
         $db->prepare('DELETE FROM installations WHERE id = ?')->execute([$installationId]);
         $db->commit();
     } catch (Throwable $e) {

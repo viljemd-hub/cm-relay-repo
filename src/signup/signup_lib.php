@@ -39,6 +39,7 @@ require_once __DIR__ . '/../db/registry.php';
 require_once __DIR__ . '/../db/mapping_writer.php';
 require_once __DIR__ . '/../providers/ChannexAdapter.php';
 require_once __DIR__ . '/../../api/v1/_lib/auth.php'; // relay_generate_token()
+require_once __DIR__ . '/signup_photo_upload.php';
 
 function relay_generate_opaque_code(): string
 {
@@ -203,6 +204,10 @@ function relay_approve_external_signup(string $installationId): array
             $photoResult = $adapter->addPhoto($propertyId, $firstRoomTypeId, $photoUrl, (int)($photo['position'] ?? 0));
             if (!$photoResult->ok) {
                 relay_audit('property.photo.add_failed', 'installation', $installationId);
+            } else {
+                // No-op for any non-Relay-hosted URL (e.g. a manually-pasted
+                // already-public link) - only deletes our own temp upload.
+                relay_signup_photo_cleanup_url($photoUrl);
             }
         }
     }
@@ -210,32 +215,16 @@ function relay_approve_external_signup(string $installationId): array
     $agreement = is_array($payload['agreement'] ?? null) ? $payload['agreement'] : [];
 
     // Pricing is policy-fixed (§5.2), never taken from the payload as-is -
-    // recomputed here from the actual provisioned unit count, same
-    // function request.php already used for the live preview. The one-time
-    // fee has no dedicated column (it's always re-derivable from unit
-    // count), so it's recorded as a clearly-marked prefix on notes - a
-    // permanent snapshot of what applied at approval time, in case the
-    // policy itself changes later.
-    $pricing = relay_calculate_connection_pricing(count($units));
-    $notes = '[One-time connection fee at approval: EUR ' . number_format($pricing['one_time_eur'], 2) . '] '
-        . (string)($agreement['notes'] ?? '');
-
-    $db->prepare('
-        INSERT INTO service_entitlements
-            (id, installation_id, service, plan, status, active_from, price_eur_month, contract_ref, relay_account_email, notes)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ')->execute([
-        relay_uuid_v4(),
-        $installationId,
-        'ota_connectivity',
-        (string)($agreement['plan'] ?? ''),
-        'active',
-        gmdate('c'),
-        (string)$pricing['monthly_eur'],
-        (string)($agreement['contract_ref'] ?? ''),
-        (string)($agreement['relay_account_email'] ?? ''),
-        $notes,
-    ]);
+    // recomputed here from the actual provisioned unit count, same function
+    // request.php already used for the live preview. This first property
+    // uses $installationId as its own cm_property_id (see relay_write_
+    // mapping() call above) - relay_record_property_entitlement() scopes
+    // the degressive tier to that property alone, so any LATER property
+    // this same installation onboards (properties/request.php, a real
+    // multi-property PMS integrator) restarts its own tier from scratch
+    // instead of inheriting a cumulative installation-wide count.
+    $entitlement = relay_record_property_entitlement($db, $installationId, $installationId, count($units), $agreement);
+    $pricing = $entitlement['pricing'];
 
     $db->prepare("UPDATE installations SET status = 'approved_pending_confirmation' WHERE id = ?")->execute([$installationId]);
 
@@ -369,6 +358,66 @@ function relay_calculate_connection_pricing(int $unitCount): array
         'one_time_eur' => round($oneTime, 2),
         'monthly_eur' => round($monthly, 2),
     ];
+}
+
+/**
+ * Records (inserts or updates) ONE property's own pricing entitlement,
+ * independent of every other property under the same installation - each
+ * `cm_property_id` gets its own fresh degressive tier starting from its own
+ * unit 1, never a cumulative installation-wide count. Built 2026-12-12 for
+ * multi-property API-only integrators (a PMS like RoTel managing several
+ * distinct hotels through one bearer token) - CM-software installations
+ * (kind != 'external_direct') are explicitly NOT touched here, since their
+ * billing is tracked manually via the local "business agreement" fields in
+ * cm_connector.php, not this table at all.
+ *
+ * Idempotent per (installation_id, cm_property_id): re-running this for a
+ * property that already has a row (e.g. units added later) UPDATES that
+ * same row with the property's current total unit count's tier, rather
+ * than inserting a second, stale entitlement for the same property.
+ */
+function relay_record_property_entitlement(PDO $db, string $installationId, string $cmPropertyId, int $unitCount, array $agreement = []): array
+{
+    $pricing = relay_calculate_connection_pricing($unitCount);
+
+    $existing = $db->prepare('SELECT id FROM service_entitlements WHERE installation_id = ? AND cm_property_id = ?');
+    $existing->execute([$installationId, $cmPropertyId]);
+    $existingId = $existing->fetchColumn();
+
+    if ($existingId !== false) {
+        $db->prepare('
+            UPDATE service_entitlements
+            SET unit_count = ?, price_eur_month = ?
+            WHERE id = ?
+        ')->execute([$unitCount, (string)$pricing['monthly_eur'], $existingId]);
+        $entitlementId = $existingId;
+    } else {
+        $entitlementId = relay_uuid_v4();
+        $notes = '[One-time connection fee at approval: EUR ' . number_format($pricing['one_time_eur'], 2) . '] '
+            . (string)($agreement['notes'] ?? '');
+        $db->prepare('
+            INSERT INTO service_entitlements
+                (id, installation_id, cm_property_id, unit_count, service, plan, status, active_from, price_eur_month, contract_ref, relay_account_email, notes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ')->execute([
+            $entitlementId,
+            $installationId,
+            $cmPropertyId,
+            $unitCount,
+            'ota_connectivity',
+            (string)($agreement['plan'] ?? ''),
+            'active',
+            gmdate('c'),
+            (string)$pricing['monthly_eur'],
+            (string)($agreement['contract_ref'] ?? ''),
+            (string)($agreement['relay_account_email'] ?? ''),
+            $notes,
+        ]);
+    }
+
+    relay_audit('service_entitlement.record', 'service_entitlement', $entitlementId, $installationId);
+
+    return ['entitlement_id' => $entitlementId, 'pricing' => $pricing];
 }
 
 /**
@@ -549,11 +598,102 @@ function relay_approve_provision_request(PDO $db, ChannexAdapter $adapter, strin
             'provider_room_type_id' => $unitResult->data['room_type_id'],
             'provider_rate_plan_id' => $unitResult->data['rate_plan_id'],
         ]);
+
+        // Optional photos bundled into the SAME provisioning request
+        // (2026-12-09) - submitted alongside property/unit data from CM's
+        // own provisioning form, instead of requiring a second, separate
+        // kind='photo' request+approval round-trip once the unit exists.
+        // Only possible here, after createRoomTypeWithRatePlan() above has
+        // actually returned a real room_type_id - Channex's Photos API
+        // takes property_id+room_type_id, so a photo genuinely cannot be
+        // attached before the room exists; this just means both Channex
+        // calls now happen back-to-back inside ONE human approval instead
+        // of needing a second one. A photo failure does not fail the whole
+        // provisioning (the property/unit itself already succeeded) -
+        // collected into photo_errors for the operator to see in
+        // review_queue.php and retry individually via the existing
+        // kind='photo' flow if needed.
+        $photoErrors = [];
+        foreach ((is_array($unit['photos'] ?? null) ? $unit['photos'] : []) as $photo) {
+            $photoUrl = trim((string)($photo['url'] ?? ''));
+            if ($photoUrl === '') {
+                continue;
+            }
+            $photoResult = $adapter->addPhoto(
+                $propertyId,
+                $unitResult->data['room_type_id'],
+                $photoUrl,
+                (int)($photo['position'] ?? 0),
+                isset($photo['description']) ? (string)$photo['description'] : null
+            );
+            if ($photoResult->ok) {
+                relay_audit('property.photo.add', 'unit_mapping', $unitResult->data['cm_unit_id'], $installationId);
+                relay_signup_photo_cleanup_url($photoUrl);
+            } else {
+                $photoErrors[] = ['url' => $photoUrl, 'error' => $photoResult->error];
+            }
+        }
+
         $mappedUnits[] = $written + [
             'cm_unit_id' => $unitResult->data['cm_unit_id'],
             'room_type_id' => $unitResult->data['room_type_id'],
             'rate_plan_id' => $unitResult->data['rate_plan_id'],
+            'photo_errors' => $photoErrors,
         ];
+    }
+
+    // Property-scoped pricing (2026-12-12) - only for API-only ('external_
+    // direct') integrators, e.g. a PMS like RoTel onboarding one of its
+    // several real hotel clients via this exact endpoint. CM-software
+    // installations (kind != 'external_direct', e.g. a CM PRO/Plus customer
+    // adding a room to their own single property) are deliberately NOT
+    // touched here - their billing stays tracked manually via the local
+    // "business agreement" fields in cm_connector.php, never this table.
+    // Total unit count = whatever already existed for this cm_property_id
+    // plus the newly-created ones, so adding units later correctly moves
+    // this SAME property up its own tier rather than resetting it.
+    //
+    // NOT YET BUILT (2026-12-17): this always runs in "independent
+    // per-property" mode - every new cm_property_id under one installation
+    // gets its OWN fresh one-time fee + its own fresh degressive tier,
+    // correct for a PMS VENDOR whose own downstream customers each have an
+    // independent commercial relationship (e.g. a chain-style integrator
+    // onboarding separately-paying hotel clients). It is NOT correct for a
+    // local AGGREGATOR/MANAGER installation (one customer managing several
+    // neighbours' physically separate properties under ONE contract) -
+    // that case should bill CUMULATIVELY across all of that installation's
+    // properties (one one-time fee ever, on the first property only; the
+    // degressive table continues across properties instead of resetting
+    // per property), the same policy already applied when the SAME owner
+    // adds more units to their SAME existing property.
+    // Distinguishing the two needs a flag (e.g. an installations.billing_mode
+    // column: 'per_property' vs 'cumulative') and a second code path here -
+    // not built yet, this comment exists so the distinction isn't lost.
+    //
+    // Working name for this cumulative mode: "Pilot Package" - aimed at a
+    // local aggregator/manager starting small, not yet knowing how many
+    // neighbouring properties will actually join, billed as one growing
+    // portfolio rather than per-property, revisited once real scale is
+    // proven.
+    //
+    // This isn't just a sales concession - it tracks our own real upstream
+    // cost structure. Our own Channex contract bills vacation-rental-type
+    // inventory per UNIT, independent of how many separate property records
+    // those units are split across - so for an aggregator whose properties
+    // are all vacation-rental units (not hotels), our real cost scales with
+    // total unit count regardless of the property split, making cumulative
+    // per-unit billing the economically accurate model, not a discount.
+    // Hotels are the opposite case: our upstream cost there is per-PROPERTY
+    // (not per room category), which is exactly why the RoTel-style
+    // independent-per-property mode above is the economically correct one
+    // for that case instead. Don't reuse real supplier cost figures in this
+    // comment or anywhere public - see internal pricing-confidentiality
+    // notes if you need the actual numbers behind this reasoning.
+    $kindStmt = $db->prepare("SELECT kind FROM installations WHERE id = ?");
+    $kindStmt->execute([$installationId]);
+    if ($kindStmt->fetchColumn() === 'external_direct') {
+        $totalUnitCount = count($existingUnitIds) + count($newUnits);
+        relay_record_property_entitlement($db, $installationId, $cmPropertyId, $totalUnitCount);
     }
 
     return ['ok' => true, 'result' => [
@@ -601,6 +741,7 @@ function relay_approve_photo_request(PDO $db, ChannexAdapter $adapter, string $i
     }
 
     relay_audit('property.photo.add', 'unit_mapping', $cmUnitId, $installationId);
+    relay_signup_photo_cleanup_url($url);
 
     return ['ok' => true, 'result' => ['photo_added' => true, 'cm_unit_id' => $cmUnitId]];
 }
