@@ -12,7 +12,11 @@ Everything described below is real, deployed code - not a roadmap.
 
 ## How participation works
 
-There's no public self-serve signup - every property is personally reviewed before it touches a live OTA account, the same discipline Channex itself applied before granting CM Relay reseller access in the first place. Once invited:
+There's no public self-serve signup - every property is personally reviewed before it touches a live OTA account, the same discipline Channex itself applied before granting CM Relay reseller access in the first place.
+
+**Already running CM Plus or CM PRO?** You don't need an invite at all - your own installation's admin panel has a built-in "Relay server" section that requests the connection directly, since your installation is already a known, trusted party. The one-time connection fee below is included in the CM Free → Plus upgrade price, not charged again separately - upgrading to Plus and connecting your first property to Booking.com/Airbnb/Google is one combined step, not two.
+
+Everyone else (your own system, not CM software) goes through an invitation-first signup instead. Once invited:
 
 ```
 POST /api/v1/signup/request
