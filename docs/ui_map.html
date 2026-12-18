@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>CM Relay — UI Map</title>
+<style>
+  :root{
+    --navy-deep:#030916;
+    --navy:#081a3a;
+    --navy-card:#0c2149;
+    --border:#1d3f73;
+    --sky:#38bdf8;
+    --sky-bright:#7dd3fc;
+    --sky-dim:#60a5fa;
+    --text:#cfe8ff;
+    --text-dim:#8fa8cc;
+    --green:#4ade80;
+    --amber:#fbbf24;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;
+    font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
+    background:
+      radial-gradient(ellipse at top, rgba(56,189,248,.08), transparent 60%),
+      var(--navy-deep);
+    color:var(--text);
+    padding:40px 24px 80px;
+  }
+  .wrap{max-width:980px;margin:0 auto}
+  h1{
+    font-size:28px;margin:0 0 6px;
+    background:linear-gradient(90deg,var(--sky-bright),var(--sky-dim));
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+  }
+  .sub{color:var(--text-dim);font-size:14px;margin-bottom:36px}
+  h2{
+    font-size:13px;letter-spacing:.08em;text-transform:uppercase;
+    color:var(--sky-bright);border-bottom:1px solid var(--border);
+    padding-bottom:8px;margin:48px 0 18px;
+  }
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px}
+  .card{
+    background:linear-gradient(160deg,var(--navy-card),var(--navy));
+    border:1px solid var(--border);border-radius:10px;padding:16px 18px;
+  }
+  .card .path{
+    font-family:ui-monospace,SFMono-Regular,Consolas,monospace;
+    font-size:13px;color:var(--sky-bright);word-break:break-all;
+  }
+  .card .desc{font-size:13px;color:var(--text-dim);margin-top:6px;line-height:1.5}
+  .badges{margin-top:10px;display:flex;gap:6px;flex-wrap:wrap}
+  .badge{
+    font-size:10px;letter-spacing:.03em;text-transform:uppercase;
+    padding:2px 8px;border-radius:999px;border:1px solid var(--border);
+    color:var(--text-dim);
+  }
+  .badge.auth{color:var(--amber);border-color:rgba(251,191,36,.3)}
+  .badge.open{color:var(--green);border-color:rgba(74,222,128,.3)}
+  .badge.staging{color:var(--sky-bright);border-color:rgba(125,211,252,.3)}
+  .env-row{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:10px}
+  .env{
+    flex:1;min-width:220px;
+    background:var(--navy-card);border:1px solid var(--border);
+    border-radius:10px;padding:14px 16px;
+  }
+  .env .host{font-family:ui-monospace,monospace;color:var(--sky-bright);font-size:14px}
+  .env .meta{font-size:12px;color:var(--text-dim);margin-top:6px;line-height:1.6}
+  .env .meta code{color:var(--text)}
+  footer{margin-top:56px;color:var(--text-dim);font-size:12px;text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>CM Relay — UI Map</h1>
+  <div class="sub">Every human-facing page and monitoring endpoint, where it lives, and how it's guarded. Generated 2026-12-18.</div>
+
+  <h2>Physical directories <span style="font-weight:400;text-transform:none;color:var(--text-dim)">— where each piece actually lives on disk</span></h2>
+  <div class="grid">
+    <div class="card">
+      <div class="path">GN7: /var/www/html/relay/</div>
+      <div class="desc">This repo, deployed. Every page/endpoint on this map lives under here (<code>admin/</code>, <code>public/</code>, <code>api/</code>, <code>src/</code>, <code>bin/</code>). Separate codebase from CM itself.</div>
+      <div class="badges"><span class="badge open">this repo</span></div>
+    </div>
+    <div class="card">
+      <div class="path">GN7: /var/www/relay-private(-staging)/</div>
+      <div class="desc"><code>data/</code> (registry.sqlite, per-installation queues) + <code>secrets/</code> (API keys, operator secret). Gitignored, never in source. <code>RELAY_PRIVATE_ROOT</code> points here.</div>
+      <div class="badges"><span class="badge auth">private data</span></div>
+    </div>
+    <div class="card">
+      <div class="path">GN7: /var/www/html/app/</div>
+      <div class="desc">A completely different codebase — the CM software itself (A1's real reservation system). Not this repo. Easy to confuse by proximity alone; nothing on this map lives here.</div>
+      <div class="badges"><span class="badge" style="color:#fca5a5;border-color:rgba(252,165,165,.3)">unrelated app</span></div>
+    </div>
+    <div class="card">
+      <div class="path">GN7: /var/www/html/cm-relay/ ⚠️</div>
+      <div class="desc"><strong>Orphan.</strong> A standalone promo-page copy, not this repo, not kept in sync automatically. The real one lives on <strong>t630</strong> (below) — editing this GN7 copy directly does nothing for the live site. Caught and re-synced once already (2026-12-18).</div>
+      <div class="badges"><span class="badge" style="color:#fca5a5;border-color:rgba(252,165,165,.3)">orphan — don't edit</span></div>
+    </div>
+    <div class="card">
+      <div class="path">t630: /var/www/html/cm-relay/index.html</div>
+      <div class="desc">The <em>real</em> promo landing page, served as <a href="https://apartmamatevz.si/cm-relay/" style="color:var(--sky-bright)">apartmamatevz.si/cm-relay/</a> (and the <code>cmrelay.eu</code> apex redirect). Edit only via SSH to t630, never via the GN7 orphan above.</div>
+      <div class="badges"><span class="badge staging">t630, not GN7</span></div>
+    </div>
+    <div class="card">
+      <div class="path">t630: Apache reverse-proxy vhosts</div>
+      <div class="desc"><code>relay-cmrelay-eu-ssl.conf</code> / <code>staging-cmrelay-eu-ssl.conf</code> forward <code>relay.cmrelay.eu</code> / <code>staging.cmrelay.eu</code> to GN7 (<code>192.168.2.52</code>). t630 is the real WAN ingress — GN7 is never reached directly from outside.</div>
+      <div class="badges"><span class="badge staging">t630, not GN7</span></div>
+    </div>
+  </div>
+
+  <h2>Deployments</h2>
+  <div class="env-row">
+    <div class="env">
+      <div class="host">relay.cmrelay.eu <span style="color:var(--text-dim)">— production</span></div>
+      <div class="meta"><code>RELAY_PRIVATE_ROOT=/var/www/relay-private</code><br><code>RELAY_CHANNEX_BASE_URL</code> unset → real Channex</div>
+    </div>
+    <div class="env">
+      <div class="host">staging.cmrelay.eu <span style="color:var(--text-dim)">— staging</span></div>
+      <div class="meta"><code>RELAY_PRIVATE_ROOT=/var/www/relay-private-staging</code><br><code>RELAY_CHANNEX_BASE_URL=https://staging.channex.io/api/v1</code></div>
+    </div>
+    <div class="env">
+      <div class="host">mirror.cmrelay.eu <span style="color:var(--text-dim)">— warm standby</span></div>
+      <div class="meta">Same production data, separate location. No-op until <code>mirror_active.flag</code> is set via <code>api/v1/ops/mirror_toggle.php</code>.</div>
+    </div>
+  </div>
+  <div class="sub" style="margin-top:0">Every page below exists identically on all three — same codebase, different env vars. Staging and mirror are safe to click through without touching real Channex/customer data.</div>
+
+  <h2>Operator pages <span style="font-weight:400;text-transform:none;color:var(--text-dim)">— session + operator secret required</span></h2>
+  <div class="grid">
+    <div class="card">
+      <div class="path">/admin/dashboard.php</div>
+      <div class="desc">Worker liveness, command queue health (incl. dead-letter count), pending-review counts. Auto-refreshes every 60s.</div>
+      <div class="badges"><span class="badge auth">operator secret</span></div>
+    </div>
+    <div class="card">
+      <div class="path">/admin/review_queue.php</div>
+      <div class="desc">Every Channex-touching action lands here first. Approve/reject provisioning, photos, custom rate plans; Forget/Reissue installation tokens. Photo preview before approval.</div>
+      <div class="badges"><span class="badge auth">operator secret</span></div>
+    </div>
+  </div>
+
+  <h2>External / customer-facing pages <span style="font-weight:400;text-transform:none;color:var(--text-dim)">— no CM software required</span></h2>
+  <div class="grid">
+    <div class="card">
+      <div class="path">/public/signup.php</div>
+      <div class="desc">Invite-only onboarding form: property, units, photos (direct upload), optional Google Free Booking Links. Submits a <code>kind=provision</code> review-queue request, never touches Channex directly.</div>
+      <div class="badges"><span class="badge auth">invite code</span></div>
+    </div>
+    <div class="card">
+      <div class="path">/public/confirmation.php</div>
+      <div class="desc">One-time bearer token reveal, sent only after operator approval. Never returned directly from an API response.</div>
+      <div class="badges"><span class="badge auth">confirmation link</span></div>
+    </div>
+    <div class="card">
+      <div class="path">/public/manage_photos.php</div>
+      <div class="desc">Add/replace a unit's photos after the initial connection, without a new full review-queue round trip.</div>
+      <div class="badges"><span class="badge auth">installation token</span></div>
+    </div>
+    <div class="card">
+      <div class="path">/public/my_status.php</div>
+      <div class="desc">Self-service read-only viewer: property/channels/room-types/recent events. Token pasted into the page, not sent via header.</div>
+      <div class="badges"><span class="badge auth">installation token</span></div>
+    </div>
+    <div class="card">
+      <div class="path">/public/demo.html</div>
+      <div class="desc">5-step interactive sales demo (invite → signup → review → approved → dashboard). Fully client-side, fictional data, zero backend calls.</div>
+      <div class="badges"><span class="badge open">no auth</span></div>
+    </div>
+  </div>
+
+  <h2>Monitoring / machine-consumed <span style="font-weight:400;text-transform:none;color:var(--text-dim)">— not browsed by a human day-to-day</span></h2>
+  <div class="grid">
+    <div class="card">
+      <div class="path">/admin/health_scan.php</div>
+      <div class="desc">Plain-text: stuck commands (&gt;20min pending) and every sync_error/sync_warning event ever recorded. Polled by <code>relay-health-watch/check_relay_health.sh</code>.</div>
+      <div class="badges"><span class="badge auth">X-Operator-Secret header</span></div>
+    </div>
+    <div class="card">
+      <div class="path">/api/v1/ops/mirror_toggle.php</div>
+      <div class="desc">Creates/deletes the mirror-activation flag. Called by the PowerGuard ESP over HTTPS, no SSH/cron access needed.</div>
+      <div class="badges"><span class="badge auth">dedicated secret</span></div>
+    </div>
+  </div>
+
+  <footer>Source: <a href="https://github.com/viljemd-hub/cm-relay-repo" style="color:var(--sky-bright)">cm-relay-repo</a> · See <a href="cm_relay_whitepaper.md" style="color:var(--sky-bright)">the whitepaper</a> for the API-level integration contract.</footer>
+</div>
+</body>
+</html>
