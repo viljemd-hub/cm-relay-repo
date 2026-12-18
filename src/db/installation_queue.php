@@ -2,9 +2,6 @@
 /**
  * CM Relay
  * File: src/db/installation_queue.php
- * Author: Viljem Dvojmoč
- * Assistant: Claude
- * Copyright (c) 2026 Viljem Dvojmoč. All rights reserved.
  *
  * One SQLite file per installation for events/commands (README 2026-09-17
  * decision) - this is the part that actually grows over time, so it's
@@ -30,6 +27,8 @@ function relay_installation_queue_db(string $installationId): PDO
     if (!is_dir($dir)) {
         mkdir($dir, 0770, true);
     }
+
+    relay_heal_wal_sidecars(relay_installation_queue_path($installationId));
 
     $pdo = new PDO('sqlite:' . relay_installation_queue_path($installationId));
     $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);

@@ -70,6 +70,30 @@ function relay_mirror_active(): bool
     return is_file(relay_data_root() . '/mirror_active.flag');
 }
 
+/**
+ * WAL mode keeps a -wal/-shm sidecar next to every SQLite file. If one of
+ * those ever gets created by a different OS user than the one normally
+ * serving requests (e.g. an ad-hoc `php -r` run directly as a human login
+ * instead of www-data - happened for real 2026-12-18, see auth.php's
+ * last_seen_at UPDATE failing account-wide with "attempt to write a
+ * readonly database"), the sidecar's own permissions can end up not
+ * writable by the real server process, even though the real process can
+ * still fully manage the surrounding directory (setgid/owned dirs, same
+ * pattern used for installations/ and the registry root). Deleting a
+ * non-writable sidecar is always safe - a writer with no sidecar access
+ * couldn't have a transaction in flight anyway - and SQLite recreates it
+ * fresh, owned by whoever opens the connection next.
+ */
+function relay_heal_wal_sidecars(string $dbPath): void
+{
+    foreach (['-wal', '-shm'] as $suffix) {
+        $sidecar = $dbPath . $suffix;
+        if (is_file($sidecar) && !is_writable($sidecar)) {
+            @unlink($sidecar);
+        }
+    }
+}
+
 function relay_registry_db(): PDO
 {
     static $pdo = null;
@@ -80,6 +104,8 @@ function relay_registry_db(): PDO
     if (!is_dir(relay_data_root())) {
         mkdir(relay_data_root(), 0770, true);
     }
+
+    relay_heal_wal_sidecars(relay_registry_path());
 
     $pdo = new PDO('sqlite:' . relay_registry_path());
     $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
