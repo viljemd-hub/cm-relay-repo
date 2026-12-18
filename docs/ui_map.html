@@ -48,6 +48,9 @@
     font-family:ui-monospace,SFMono-Regular,Consolas,monospace;
     font-size:13px;color:var(--sky-bright);word-break:break-all;
   }
+  .card .path a{color:inherit;text-decoration:none;border-bottom:1px dashed rgba(125,211,252,.4)}
+  .card .path a:hover{border-bottom-style:solid}
+  .card .path .nolink{color:var(--text-dim);font-size:10px;font-family:system-ui,sans-serif;margin-left:6px;border:none}
   .card .desc{font-size:13px;color:var(--text-dim);margin-top:6px;line-height:1.5}
   .badges{margin-top:10px;display:flex;gap:6px;flex-wrap:wrap}
   .badge{
@@ -78,32 +81,32 @@
   <h2>Physical directories <span style="font-weight:400;text-transform:none;color:var(--text-dim)">— where each piece actually lives on disk</span></h2>
   <div class="grid">
     <div class="card">
-      <div class="path">GN7: /var/www/html/relay/</div>
+      <div class="path"><a href="https://github.com/viljemd-hub/cm-relay-repo" target="_blank">GN7: /var/www/html/relay/</a></div>
       <div class="desc">This repo, deployed. Every page/endpoint on this map lives under here (<code>admin/</code>, <code>public/</code>, <code>api/</code>, <code>src/</code>, <code>bin/</code>). Separate codebase from CM itself.</div>
       <div class="badges"><span class="badge open">this repo</span></div>
     </div>
     <div class="card">
-      <div class="path">GN7: /var/www/relay-private(-staging)/</div>
+      <div class="path">GN7: /var/www/relay-private(-staging)/ <span class="nolink">(private, no link)</span></div>
       <div class="desc"><code>data/</code> (registry.sqlite, per-installation queues) + <code>secrets/</code> (API keys, operator secret). Gitignored, never in source. <code>RELAY_PRIVATE_ROOT</code> points here.</div>
       <div class="badges"><span class="badge auth">private data</span></div>
     </div>
     <div class="card">
-      <div class="path">GN7: /var/www/html/app/</div>
+      <div class="path">GN7: /var/www/html/app/ <span class="nolink">(unrelated app)</span></div>
       <div class="desc">A completely different codebase — the CM software itself (A1's real reservation system). Not this repo. Easy to confuse by proximity alone; nothing on this map lives here.</div>
       <div class="badges"><span class="badge" style="color:#fca5a5;border-color:rgba(252,165,165,.3)">unrelated app</span></div>
     </div>
     <div class="card">
-      <div class="path">GN7: /var/www/html/cm-relay/ ⚠️</div>
+      <div class="path">GN7: /var/www/html/cm-relay/ ⚠️ <span class="nolink">(orphan, no link)</span></div>
       <div class="desc"><strong>Orphan.</strong> A standalone promo-page copy, not this repo, not kept in sync automatically. The real one lives on <strong>t630</strong> (below) — editing this GN7 copy directly does nothing for the live site. Caught and re-synced once already (2026-12-18).</div>
       <div class="badges"><span class="badge" style="color:#fca5a5;border-color:rgba(252,165,165,.3)">orphan — don't edit</span></div>
     </div>
     <div class="card">
-      <div class="path">t630: /var/www/html/cm-relay/index.html</div>
+      <div class="path"><a href="https://apartmamatevz.si/cm-relay/" target="_blank">t630: /var/www/html/cm-relay/index.html</a></div>
       <div class="desc">The <em>real</em> promo landing page, served as <a href="https://apartmamatevz.si/cm-relay/" style="color:var(--sky-bright)">apartmamatevz.si/cm-relay/</a> (and the <code>cmrelay.eu</code> apex redirect). Edit only via SSH to t630, never via the GN7 orphan above.</div>
       <div class="badges"><span class="badge staging">t630, not GN7</span></div>
     </div>
     <div class="card">
-      <div class="path">t630: Apache reverse-proxy vhosts</div>
+      <div class="path">t630: Apache reverse-proxy vhosts <span class="nolink">(config, no link)</span></div>
       <div class="desc"><code>relay-cmrelay-eu-ssl.conf</code> / <code>staging-cmrelay-eu-ssl.conf</code> forward <code>relay.cmrelay.eu</code> / <code>staging.cmrelay.eu</code> to GN7 (<code>192.168.2.52</code>). t630 is the real WAN ingress — GN7 is never reached directly from outside.</div>
       <div class="badges"><span class="badge staging">t630, not GN7</span></div>
     </div>
@@ -129,12 +132,12 @@
   <h2>Operator pages <span style="font-weight:400;text-transform:none;color:var(--text-dim)">— session + operator secret required</span></h2>
   <div class="grid">
     <div class="card">
-      <div class="path">/admin/dashboard.php</div>
+      <div class="path"><a href="https://relay.cmrelay.eu/admin/dashboard.php" target="_blank">/admin/dashboard.php</a></div>
       <div class="desc">Worker liveness, command queue health (incl. dead-letter count), pending-review counts. Auto-refreshes every 60s.</div>
       <div class="badges"><span class="badge auth">operator secret</span></div>
     </div>
     <div class="card">
-      <div class="path">/admin/review_queue.php</div>
+      <div class="path"><a href="https://relay.cmrelay.eu/admin/review_queue.php" target="_blank">/admin/review_queue.php</a></div>
       <div class="desc">Every Channex-touching action lands here first. Approve/reject provisioning, photos, custom rate plans; Forget/Reissue installation tokens. Photo preview before approval.</div>
       <div class="badges"><span class="badge auth">operator secret</span></div>
     </div>
@@ -143,27 +146,27 @@
   <h2>External / customer-facing pages <span style="font-weight:400;text-transform:none;color:var(--text-dim)">— no CM software required</span></h2>
   <div class="grid">
     <div class="card">
-      <div class="path">/public/signup.php</div>
+      <div class="path"><a href="https://relay.cmrelay.eu/public/signup.php" target="_blank">/public/signup.php</a></div>
       <div class="desc">Invite-only onboarding form: property, units, photos (direct upload), optional Google Free Booking Links. Submits a <code>kind=provision</code> review-queue request, never touches Channex directly.</div>
       <div class="badges"><span class="badge auth">invite code</span></div>
     </div>
     <div class="card">
-      <div class="path">/public/confirmation.php</div>
+      <div class="path">/public/confirmation.php <span class="nolink">(needs a real token)</span></div>
       <div class="desc">One-time bearer token reveal, sent only after operator approval. Never returned directly from an API response.</div>
       <div class="badges"><span class="badge auth">confirmation link</span></div>
     </div>
     <div class="card">
-      <div class="path">/public/manage_photos.php</div>
+      <div class="path">/public/manage_photos.php <span class="nolink">(needs a real token)</span></div>
       <div class="desc">Add/replace a unit's photos after the initial connection, without a new full review-queue round trip.</div>
       <div class="badges"><span class="badge auth">installation token</span></div>
     </div>
     <div class="card">
-      <div class="path">/public/my_status.php</div>
+      <div class="path"><a href="https://relay.cmrelay.eu/public/my_status.php" target="_blank">/public/my_status.php</a></div>
       <div class="desc">Self-service read-only viewer: property/channels/room-types/recent events. Token pasted into the page, not sent via header.</div>
       <div class="badges"><span class="badge auth">installation token</span></div>
     </div>
     <div class="card">
-      <div class="path">/public/demo.html</div>
+      <div class="path"><a href="https://relay.cmrelay.eu/public/demo.html" target="_blank">/public/demo.html</a></div>
       <div class="desc">5-step interactive sales demo (invite → signup → review → approved → dashboard). Fully client-side, fictional data, zero backend calls.</div>
       <div class="badges"><span class="badge open">no auth</span></div>
     </div>
@@ -172,12 +175,12 @@
   <h2>Monitoring / machine-consumed <span style="font-weight:400;text-transform:none;color:var(--text-dim)">— not browsed by a human day-to-day</span></h2>
   <div class="grid">
     <div class="card">
-      <div class="path">/admin/health_scan.php</div>
+      <div class="path"><a href="https://relay.cmrelay.eu/admin/health_scan.php" target="_blank">/admin/health_scan.php</a></div>
       <div class="desc">Plain-text: stuck commands (&gt;20min pending) and every sync_error/sync_warning event ever recorded. Polled by <code>relay-health-watch/check_relay_health.sh</code>.</div>
       <div class="badges"><span class="badge auth">X-Operator-Secret header</span></div>
     </div>
     <div class="card">
-      <div class="path">/api/v1/ops/mirror_toggle.php</div>
+      <div class="path">/api/v1/ops/mirror_toggle.php <span class="nolink">(secret-gated API, no link)</span></div>
       <div class="desc">Creates/deletes the mirror-activation flag. Called by the PowerGuard ESP over HTTPS, no SSH/cron access needed.</div>
       <div class="badges"><span class="badge auth">dedicated secret</span></div>
     </div>
