@@ -512,7 +512,48 @@ function relay_create_channex_request(string $installationId, string $cmProperty
 
     relay_audit('channex_request.create', 'channex_request', $id, $installationId);
 
-    return ['ok' => true, 'request_id' => $id, 'tracking_token' => $token];
+    if (relay_channex_request_autopilot_eligible($db, $installationId, $kind)) {
+        $approval = relay_approve_channex_request($id);
+        if ($approval['ok']) {
+            relay_audit('channex_request.autopilot_approve', 'channex_request', $id, $installationId);
+            return ['ok' => true, 'request_id' => $id, 'tracking_token' => $token, 'status' => 'approved'];
+        }
+        // Autopilot attempt itself failed (e.g. a real Channex error) -
+        // leave the row 'pending' exactly as a manual flow would, so the
+        // operator still sees and can retry it in review_queue.php. Not a
+        // failure of relay_create_channex_request() itself - the request
+        // was still recorded fine, only its auto-approval didn't land.
+    }
+
+    return ['ok' => true, 'request_id' => $id, 'tracking_token' => $token, 'status' => 'pending'];
+}
+
+/**
+ * Autopilot only ever applies to an installation the operator has
+ * explicitly opted in (installations.autopilot_enabled), for routine
+ * follow-up requests - never the installation's very first property,
+ * regardless of the flag, since that first review is the one point an
+ * operator actually judges whether this participant should be trusted at
+ * all. "First property" is checked by real mapped history existing, not
+ * installation age - a brand new installation can't have autopilot
+ * meaningfully enabled before it even has one approved property anyway.
+ */
+function relay_channex_request_autopilot_eligible(PDO $db, string $installationId, string $kind): bool
+{
+    if (!in_array($kind, ['provision', 'photo'], true)) {
+        return false;
+    }
+
+    $enabled = $db->prepare('SELECT autopilot_enabled FROM installations WHERE id = ?');
+    $enabled->execute([$installationId]);
+    if (!(bool)$enabled->fetchColumn()) {
+        return false;
+    }
+
+    $hasExistingProperty = $db->prepare('SELECT 1 FROM property_mappings WHERE installation_id = ? LIMIT 1');
+    $hasExistingProperty->execute([$installationId]);
+
+    return $hasExistingProperty->fetch() !== false;
 }
 
 /**

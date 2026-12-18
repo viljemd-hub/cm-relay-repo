@@ -303,6 +303,21 @@ function relay_registry_migrate(PDO $pdo): void
         $pdo->exec('ALTER TABLE installations ADD COLUMN contact_email TEXT');
     }
 
+    // autopilot_enabled (2026-12-18): opt-in, per-installation, operator-
+    // toggled exception to "no Channex-touching action is ever automatic"
+    // (admin/review_queue.php's own stated hard rule) - for an installation
+    // the operator has already manually vetted at least once and trusts to
+    // keep submitting routine follow-up requests (another room, a photo)
+    // without re-reviewing each one. Still OFF by default for every
+    // installation, including brand new ones - only the operator flipping
+    // this in review_queue.php turns it on, and relay_create_channex_
+    // request() additionally refuses to auto-approve an installation's
+    // very first property regardless of this flag (see relay_channex_
+    // request_autopilot_eligible()) - that first review is never skipped.
+    if (!in_array('autopilot_enabled', $installationCols, true)) {
+        $pdo->exec('ALTER TABLE installations ADD COLUMN autopilot_enabled INTEGER NOT NULL DEFAULT 0');
+    }
+
     // Legal/compliance record for the external (non-CM) signup's liability
     // consent step - its own table rather than audit_log, since this needs
     // to be queried back out directly (e.g. "who accepted liability text
@@ -814,10 +829,18 @@ function relay_forget_installation(string $installationId): array
 /** For admin/review_queue.php's installation-management list - most recently active first. */
 function relay_list_installations(int $limit = 20): array
 {
-    $stmt = relay_registry_db()->prepare('SELECT id, installation_uuid, edition, status, created_at, last_seen_at FROM installations ORDER BY last_seen_at DESC LIMIT ?');
+    $stmt = relay_registry_db()->prepare('SELECT id, installation_uuid, edition, status, created_at, last_seen_at, autopilot_enabled FROM installations ORDER BY last_seen_at DESC LIMIT ?');
     $stmt->bindValue(1, $limit, PDO::PARAM_INT);
     $stmt->execute();
     return $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
+
+/** Flips installations.autopilot_enabled - admin/review_queue.php's toggle, nothing else should call this. */
+function relay_set_installation_autopilot(string $installationId, bool $enabled): void
+{
+    relay_registry_db()->prepare('UPDATE installations SET autopilot_enabled = ? WHERE id = ?')
+        ->execute([$enabled ? 1 : 0, $installationId]);
+    relay_audit($enabled ? 'installation.autopilot.enable' : 'installation.autopilot.disable', 'installation', $installationId);
 }
 
 /** Friendly property title for admin/review_queue.php's installation list - from its most recent channex_requests payload, whatever its status. */

@@ -103,4 +103,4 @@ if (!$result['ok']) {
     exit;
 }
 
-echo json_encode(['ok' => true, 'status' => 'pending', 'request_id' => $result['request_id'], 'tracking_token' => $result['tracking_token']]);
+echo json_encode(['ok' => true, 'status' => $result['status'] ?? 'pending', 'request_id' => $result['request_id'], 'tracking_token' => $result['tracking_token']]);

@@ -170,6 +170,13 @@ if ($authed && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         } else {
             $error = 'Could not forget installation: ' . (string)($result['error'] ?? '?');
         }
+    } elseif ($action === 'toggle_autopilot') {
+        $installationId = trim((string)($_POST['installation_id'] ?? ''));
+        $enable = ($_POST['enable'] ?? '') === '1';
+        relay_set_installation_autopilot($installationId, $enable);
+        $notice = $enable
+            ? 'Autopilot ON - this installation\'s future room/photo requests (never its first property) will be approved automatically.'
+            : 'Autopilot OFF - every future request from this installation goes back through manual review.';
     }
 }
 
@@ -297,11 +304,12 @@ if ($authed) {
         entirely - their next "Activate" registers as brand new.
       </p>
       <table>
-        <thead><tr><th>Property</th><th>Installation</th><th>UUID</th><th>Edition</th><th>Status</th><th>Last seen</th><th></th></tr></thead>
+        <thead><tr><th>Property</th><th>Installation</th><th>UUID</th><th>Edition</th><th>Status</th><th>Last seen</th><th>Autopilot</th><th></th></tr></thead>
         <tbody>
           <?php foreach ($allInstallations as $inst):
             $rowId = substr(md5($inst['id']), 0, 8);
             $confirmPhrase = strtolower(substr($inst['id'], 0, 8));
+            $autopilotOn = !empty($inst['autopilot_enabled']);
           ?>
             <tr>
               <td><?= $inst['property_title'] !== null ? h($inst['property_title']) : '<span style="color:#6f7784;">-</span>' ?></td>
@@ -310,6 +318,17 @@ if ($authed) {
               <td><?= h($inst['edition']) ?></td>
               <td><?= h($inst['status']) ?></td>
               <td><?= h($inst['last_seen_at']) ?></td>
+              <td>
+                <form method="post" style="display:inline-block;" data-confirm="<?= $autopilotOn ? 'Turn autopilot OFF - future requests from this installation go back through manual review?' : 'Turn autopilot ON - this installation\'s future room/photo requests (never its first property) will be approved automatically, no manual review?' ?>">
+        <input type="hidden" name="page_token" value="<?= h(relay_queue_page_token()) ?>">
+                  <input type="hidden" name="action" value="toggle_autopilot">
+                  <input type="hidden" name="installation_id" value="<?= h($inst['id']) ?>">
+                  <input type="hidden" name="enable" value="<?= $autopilotOn ? '0' : '1' ?>">
+                  <button class="btn" type="submit" style="padding:5px 10px; font-size:.8rem; <?= $autopilotOn ? 'background:#22c55e;' : '' ?>">
+                    <?= $autopilotOn ? 'ON' : 'OFF' ?>
+                  </button>
+                </form>
+              </td>
               <td style="white-space:nowrap;">
                 <form method="post" style="display:inline-block; margin-right:6px;" data-confirm="Mark this installation for a fresh token? History and installation_id are kept.">
         <input type="hidden" name="page_token" value="<?= h(relay_queue_page_token()) ?>">
@@ -321,7 +340,7 @@ if ($authed) {
               </td>
             </tr>
             <tr>
-              <td colspan="7" style="border-bottom:none; padding:0;">
+              <td colspan="8" style="border-bottom:none; padding:0;">
                 <div class="forget-panel" id="forget-panel-<?= h($rowId) ?>">
                   <strong>Permanently forget this installation?</strong>
                   <p style="margin:6px 0; font-size:.85rem;">
