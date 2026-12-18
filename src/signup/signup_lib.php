@@ -41,6 +41,41 @@ require_once __DIR__ . '/../providers/ChannexAdapter.php';
 require_once __DIR__ . '/../../api/v1/_lib/auth.php'; // relay_generate_token()
 require_once __DIR__ . '/signup_photo_upload.php';
 
+/**
+ * Notifies a participant by email once an operator approves their request -
+ * added 2026-12-18 after a real gap: nothing told either an external
+ * signup or a CM-software installation that their request had been
+ * reviewed, besides the external confirmation link the operator sent by
+ * hand each time, or a CM installation manually clicking "Check status"
+ * in its own admin panel. Piped directly to msmtp (same transport as
+ * relay-health-watch/check_relay_health.sh) rather than PHP's mail(),
+ * since that's the transport actually configured and proven working on
+ * this host - never fails the caller's own request if sending fails,
+ * this is a courtesy notification, not something anything else depends on.
+ */
+function relay_send_approval_email(string $toEmail, string $subject, string $body): bool
+{
+    if ($toEmail === '' || !filter_var($toEmail, FILTER_VALIDATE_EMAIL)) {
+        return false;
+    }
+
+    $message = "To: {$toEmail}\r\n"
+        . "From: CM Relay <matevz56c@gmail.com>\r\n"
+        . "Subject: {$subject}\r\n"
+        . "Content-Type: text/plain; charset=UTF-8\r\n"
+        . "\r\n"
+        . $body;
+
+    $proc = @popen('/usr/bin/msmtp ' . escapeshellarg($toEmail), 'w');
+    if ($proc === false) {
+        return false;
+    }
+    fwrite($proc, $message);
+    $exitCode = pclose($proc);
+
+    return $exitCode === 0;
+}
+
 function relay_generate_opaque_code(): string
 {
     return bin2hex(random_bytes(16));
@@ -231,6 +266,21 @@ function relay_approve_external_signup(string $installationId): array
     $confirmation = relay_create_signup_confirmation($installationId);
 
     relay_audit('installation.signup.approve', 'installation', $installationId);
+
+    $consentStmt = $db->prepare('SELECT signer_email FROM external_consents WHERE installation_id = ?');
+    $consentStmt->execute([$installationId]);
+    $signerEmail = (string)($consentStmt->fetchColumn() ?: '');
+    if ($signerEmail !== '') {
+        $confirmationUrl = 'https://relay.cmrelay.eu/public/confirmation.php?token=' . urlencode($confirmation['confirmation_token']);
+        relay_send_approval_email(
+            $signerEmail,
+            'Your CM Relay connection has been approved',
+            "Good news - your CM Relay request has been reviewed and approved.\n\n"
+            . "Open this link to get your access token (works once, so save it somewhere safe):\n"
+            . $confirmationUrl . "\n\n"
+            . "If you didn't expect this, you can ignore this email."
+        );
+    }
 
     return ['ok' => true, 'property_id' => $propertyId, 'confirmation_token' => $confirmation['confirmation_token']];
 }
@@ -527,6 +577,20 @@ function relay_approve_channex_request(string $requestId): array
     $db->prepare("UPDATE channex_requests SET status = 'approved', reviewed_at = ?, result_json = ? WHERE id = ?")
         ->execute([gmdate('c'), json_encode($result['result']), $requestId]);
     relay_audit('channex_request.approve', 'channex_request', $requestId, $row['installation_id']);
+
+    $contactStmt = $db->prepare('SELECT contact_email FROM installations WHERE id = ?');
+    $contactStmt->execute([$row['installation_id']]);
+    $contactEmail = (string)($contactStmt->fetchColumn() ?: '');
+    if ($contactEmail !== '') {
+        relay_send_approval_email(
+            $contactEmail,
+            'Your CM Relay request has been approved',
+            "Your " . ($row['kind'] === 'photo' ? 'photo' : 'property/room') . " request (property "
+            . $row['cm_property_id'] . ") has just been reviewed and approved.\n\n"
+            . "No action needed on your side - your installation will pick it up on its next sync. "
+            . "You can also check the status any time from your own admin panel's Relay server section."
+        );
+    }
 
     return $result;
 }

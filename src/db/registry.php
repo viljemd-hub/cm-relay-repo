@@ -288,6 +288,21 @@ function relay_registry_migrate(PDO $pdo): void
         $pdo->exec("ALTER TABLE installations ADD COLUMN kind TEXT NOT NULL DEFAULT 'cm_software'");
     }
 
+    // contact_email (2026-12-18): a CM-software installation (kind=
+    // 'cm_software') has no email of its own anywhere in this registry -
+    // only external signups do, via external_consents.signer_email. Every
+    // operator approval left the CM-software side with no way to learn it
+    // happened besides manually clicking "Check status" in their own admin
+    // panel (see properties/request_status.php) - a real gap once CM Relay
+    // has enough participants that the operator can't remember to tell
+    // each one by hand. properties/request.php now accepts an optional
+    // contact_email in its payload (sourced from CM's own owner_email
+    // setting) and persists it here once, reused for every future request
+    // from the same installation without needing to resend it.
+    if (!in_array('contact_email', $installationCols, true)) {
+        $pdo->exec('ALTER TABLE installations ADD COLUMN contact_email TEXT');
+    }
+
     // Legal/compliance record for the external (non-CM) signup's liability
     // consent step - its own table rather than audit_log, since this needs
     // to be queried back out directly (e.g. "who accepted liability text

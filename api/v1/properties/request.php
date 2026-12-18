@@ -60,6 +60,17 @@ if ($cmPropertyId === '') {
     exit;
 }
 
+// Optional, persisted once: lets the operator notify this installation by
+// email when a request is approved (relay_send_approval_email() in
+// review_queue.php), the same way an external signup's signer_email
+// already works. Only overwrites when actually provided - an installation
+// that already has one on file doesn't need to resend it every request.
+$contactEmail = trim((string)($body['contact_email'] ?? ''));
+if ($contactEmail !== '' && filter_var($contactEmail, FILTER_VALIDATE_EMAIL)) {
+    relay_registry_db()->prepare('UPDATE installations SET contact_email = ? WHERE id = ?')
+        ->execute([$contactEmail, $installation['id']]);
+}
+
 if ($kind === 'provision') {
     $property = is_array($body['property'] ?? null) ? $body['property'] : [];
     $units = is_array($body['units'] ?? null) ? $body['units'] : [];
