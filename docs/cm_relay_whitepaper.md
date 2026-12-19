@@ -10,6 +10,18 @@ CM Relay extends that same principle to OTA connectivity itself: operate under a
 
 Everything described below is real, deployed code - not a roadmap.
 
+## Two separate things: the code, and the hosted connection
+
+CM Relay is AGPLv3, on GitHub, in full - registry, provider adapter, webhook/idempotency handling, everything this document describes. Reading it, running it yourself, forking it, or sending a PR costs nothing and needs nobody's permission. None of that makes you a customer of anything.
+
+The rest of this document - invitations, pricing, the shared Channex reseller agreement - describes one *optional* service built on top of that code: the owner's own vetted, reviewed Channex contract, made available to anyone who'd rather not negotiate and maintain that relationship themselves. You can self-host CM Relay against your own Channex account (or another provider's, via the same adapter interface) and never touch any of that.
+
+So there are three independent ways to be involved, and only the third one is commercial:
+
+1. **Use or improve the code itself** - no relationship with the owner required at all.
+2. **Connect your own system through its API** - against your own provider account, fully self-hosted.
+3. **Join the shared Channex connection** described below - the paid option, for anyone who'd rather not run their own provider relationship.
+
 ## How participation works
 
 There's no public self-serve signup - every property is personally reviewed before it touches a live OTA account, the same discipline Channex itself applied before granting CM Relay reseller access in the first place.
