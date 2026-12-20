@@ -9,6 +9,19 @@ already approved in `admin/review_queue.php`, and the property + rooms exist
 on Channex (`cm_connector_activate_with_relay()` / `povezovanje.php` step 8
 shows "Odobreno - poveži kanale").
 
+### Why Booking.com needed this at all in the Rustika case
+
+This wasn't a first-time setup. Grega had disconnected Booking.com himself
+earlier (afraid of a free/test reservation slipping through while he wasn't
+watching it closely), authorized it again on the Extranet once that concern
+was addressed, and that's what landed us back at a Channex channel sitting
+in `Disabled` needing the same manual Create Channel + mapping + Activate
+sequence as a brand-new connection. A client disabling and later
+re-enabling Booking.com on their own side looks identical, operator-side, to
+onboarding it for the first time - Channex doesn't remember or auto-restore
+the old channel, so expect to redo this whole sequence each time, not just
+on initial setup.
+
 ## What the property owner does themselves
 
 ### Booking.com
