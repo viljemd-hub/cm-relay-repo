@@ -80,6 +80,28 @@ shows "Odobreno - poveži kanale").
 4. Save -> "Activate Channel?" prompt -> **OK**. Status goes `Disabled` ->
    `Active`.
 
+## Known limitation: CM PRO "connected channels" undercounts
+
+Verified 2026-12-20 on Rustika after both Airbnb and Booking.com channels
+were Active in Channex: CM PRO's own Povezovanje → step 9 page still showed
+only **1 kanal** (Airbnb) after clicking both "Osveži" and "Osveži stanje"
+("Ni sprememb").
+
+Root cause (confirmed by reading `api/v1/channel_status.php`): for each
+`unit_mappings` row (CM unit -> Channex rate plan), the endpoint looks up
+Channex channels filtered by property, then returns the **first** channel
+whose `rate_plans` includes that `provider_rate_plan_id` (`break 2` on first
+match). When two channels (Airbnb, Booking.com) are both mapped to the same
+internal Channex rate plan - the normal case, since both sell the same
+room/rate - only the first one created is ever reported back to CM PRO.
+The second channel is genuinely Active and syncing prices/availability
+fine; it's purely a display gap in this one status check.
+
+Not fixed (would need `channel_status.php` to return a list of matching
+channels per mapping instead of a single one, and the CM PRO UI to render
+all of them) - noted here so it isn't mistaken for a broken sync next time
+a second channel is added to an already-connected unit.
+
 ## Open follow-up (not yet built)
 
 The owner asked (2026-12-20) for CM PRO itself to let them activate or
