@@ -1,8 +1,12 @@
-# Channel activation protocol (Booking.com / Airbnb)
+# Channel activation protocol (Booking.com / Airbnb / Google Hotel Ads)
 
 This is the exact, verified sequence for taking an already-approved CM Relay
 installation from "provisioning approved" to "channel live on Channex" for
 Booking.com and Airbnb. Worked end-to-end for Grega/RUSTIKA on 2026-12-20.
+The Google Hotel Ads / Vacation Rentals section further down is the separate,
+already-proven protocol from the real production install (apartmamatevz.si /
+A1), extracted here 2026-12-21 so the next installation (Grega's, and anyone
+promised Google Hotel ARI) doesn't have to re-discover it the hard way.
 
 Prerequisite: the installation's `channex_requests` row for `provision` is
 already approved in `admin/review_queue.php`, and the property + rooms exist
@@ -92,6 +96,84 @@ on initial setup.
    nested rate-plan row to the matching Channel Manager room/rate.
 4. Save -> "Activate Channel?" prompt -> **OK**. Status goes `Disabled` ->
    `Active`.
+
+## Google Hotel Ads / Vacation Rentals (direct pricing, no OTA commission)
+
+Unlike Booking.com/Airbnb, this is a **meta** channel ("kind": "meta") - it
+never takes over availability/pricing authority and never captures the
+booking itself. Google just shows the price and sends the shopper to the
+property's own page. Lower risk, but has its own, different gotchas - proven
+end-to-end on the real A1/apartmamatevz.si install (2026-10-29 to
+2026-11-07).
+
+### What has to exist first, on the CM PRO/Plus side
+
+1. **A dedicated "direct price" rate plan**, separate from any OTA-marked-up
+   rate plan - this is what Google is allowed to show (the real retail price
+   the owner wants to advertise, not an inflated OTA rate). On A1 this is
+   literally named "CM Apartma Matevž - direktna cena". If the installation
+   only has one rate plan shared with Booking.com/Airbnb, create a second
+   one specifically for this before doing anything in Channex - mapping the
+   OTA rate plan here would show inflated prices on Google, or get rejected.
+2. A real **Google Business Profile** for the property, with a **name that
+   matches the Channex property's `title` field character-for-character**
+   (Google matches by Name + Address + Phone, no other linking step exists).
+   If the GBP name has a suffix or differs at all (e.g. a business category
+   tag), rename one side to match exactly - this was the actual week-long
+   blocker on A1 before the real root cause (below) was found.
+
+### What the operator does in Channex
+
+1. Channels -> Create -> Channel: `Google Hotels & Vacation Rentals`
+   (`GoogleHotelARI` in the API), Affected Properties: the target property.
+2. Property-level completeness, all **separate Channex resources**, not
+   inline fields - fill in via the Channex dashboard (Property -> Policies /
+   Facilities tabs), not worth reconstructing the API schema for a one-time
+   entry:
+   - At least one **Cancellation Policy** (creates `default_cancellation_policy_id`).
+   - A **Hotel Policy** (creates `hotel_policy_id` - one Save in the
+     Cancellation Policy form actually creates and links both).
+   - At least one **Facility** (check `relationships.facilities` via the API
+     if verifying, not `attributes.facilities` - the latter is always
+     null/absent even when facilities genuinely exist, a false-positive trap).
+3. Switch the channel out of Channex's own built-in booking engine into
+   "Free Booking Links" mode, pointing at CM's own offer page - this is
+   `ChannexAdapter::setGoogleBookingLink()` in `src/providers/ChannexAdapter.php`
+   (cm-relay-repo), already built and working. Sets
+   `use_built_in_ibe: false` and `booking_link` to a template using Channex's
+   placeholder tokens, e.g.:
+   `https://<site>/offer.php?unit=<UNIT>&from=(CHECKIN_DATE)&to=(CHECKOUT_DATE)`
+   - **Gotcha**: `PUT /channels/{id}` replaces `settings` wholesale - this
+     method GETs current settings first and merges in just the two new
+     keys, and strips `derived_option`/`mappingSettings` (server-computed,
+     echoing them back verbatim causes a bare HTTP 500). Don't skip this if
+     ever reimplementing by hand.
+4. **Mapping tab - map every rate plan you want Google to show a price for,
+   not just one.** This was the real, actual root cause of A1's listing not
+   appearing for over a week even after every property-level field above
+   was correct: the channel's Mapping tab had only one of two rate plans
+   checked for the room. Checking the second (the direct-price one from
+   step 1 above) and saving is what actually made the listing go live.
+   Don't assume property-level completeness is the whole story - always
+   check this tab specifically.
+5. Save & Activate as usual.
+
+### Verifying it worked
+
+- Don't trust the channel's `known_mappings` field via the API - it stayed
+  empty (`[]`) even after the fix was confirmed live, so it's not a timely
+  success signal. Trust a real search on google.com/travel (or Google
+  Hotels) showing the price and a working click-through to the real
+  `offer.php` page instead.
+- Google re-crawls roughly weekly - a correct setup can still take several
+  days to appear. Don't conclude something is broken before then; a prior
+  "it broke" report on A1 (2026-11-19) turned out to be nothing more than a
+  stale Google crawl cache - the whole redirect chain tested fine under
+  normal, Googlebot, and generic crawler user-agents.
+- Because this is the actual landing page a cold Google shopper sees, make
+  sure `offer.php` is visually branded (logo, photos, site styling) rather
+  than a bare/unstyled page - a guest arriving from Google with nothing
+  recognizable on the page is a real drop-off risk, not just cosmetic.
 
 ## Known limitation: CM PRO "connected channels" undercounts
 
