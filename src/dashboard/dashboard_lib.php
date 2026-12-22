@@ -87,6 +87,7 @@ function dashboard_command_activity(PDO $registryDb): array
         try {
             $qdb = new PDO('sqlite:' . $queuePath);
             $qdb->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+            $qdb->exec('PRAGMA busy_timeout = 5000');
         } catch (Throwable $e) {
             continue;
         }

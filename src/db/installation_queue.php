@@ -33,6 +33,11 @@ function relay_installation_queue_db(string $installationId): PDO
     $pdo = new PDO('sqlite:' . relay_installation_queue_path($installationId));
     $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     $pdo->exec('PRAGMA journal_mode = WAL');
+    // Same reasoning as the registry DB (see relay_registry_db()): this file is
+    // written by the outbox worker and read by the dashboard concurrently, so
+    // without a busy_timeout a brief overlap throws "database is locked"
+    // instead of waiting for the other transaction.
+    $pdo->exec('PRAGMA busy_timeout = 5000');
 
     relay_installation_queue_migrate($pdo);
 

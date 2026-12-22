@@ -110,6 +110,12 @@ function relay_registry_db(): PDO
     $pdo = new PDO('sqlite:' . relay_registry_path());
     $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     $pdo->exec('PRAGMA journal_mode = WAL');
+    // Without this, a write that collides with another in-flight writer
+    // (e.g. a health-check cron hitting this at the same moment as the
+    // outbox worker) throws "database is locked" immediately instead of
+    // waiting briefly for the other transaction to finish, as WAL mode
+    // itself is meant to tolerate.
+    $pdo->exec('PRAGMA busy_timeout = 5000');
     $pdo->exec('PRAGMA foreign_keys = ON');
 
     relay_registry_migrate($pdo);
