@@ -63,10 +63,11 @@ $T = [
     'photo_url_label' => ['en' => 'Photo URL', 'sl' => 'URL fotografije'],
     'google_legend' => ['en' => 'Google Vacation Rentals (optional)', 'sl' => 'Google Vacation Rentals (opcijsko)'],
     'google_hint' => [
-        'en' => 'Only needed if you also want your property connected to Google Vacation Rentals (confirmed via Channex/Google docs: needs phone, website, location, timezone, a cancellation policy, and at least one facility, on top of the 8+ photos above). Leave blank if you only want Booking.com/Airbnb - this is not required for those.',
-        'sl' => 'Potrebno samo, če želiš namestitev povezati tudi z Google Vacation Rentals (potrjeno prek Channex/Google dokumentacije: poleg 8+ fotografij zgoraj potrebuje še telefon, spletno stran, lokacijo, časovni pas, pravila odpovedi in vsaj eno ugodnost). Pusti prazno, če želiš samo Booking.com/Airbnb - za to ni potrebno.',
+        'en' => 'Only needed if you also want your property connected to Google Vacation Rentals (confirmed via Channex/Google docs: needs phone, website, location, timezone, a cancellation policy, and at least one facility, on top of the 8+ photos above). Leave blank if you only want Booking.com/Airbnb - this is not required for those. Two things matter more than anything else here, confirmed from a real live case: your Google Business Profile name must match your property title above character-for-character (Google matches by name+address+phone only - a mismatched suffix is the single most common reason a listing never appears), and since you are also connecting Booking.com/Airbnb through this same form, Google needs to see a genuinely separate direct price, not your OTA-marked-up one.',
+        'sl' => 'Potrebno samo, če želiš namestitev povezati tudi z Google Vacation Rentals (potrjeno prek Channex/Google dokumentacije: poleg 8+ fotografij zgoraj potrebuje še telefon, spletno stran, lokacijo, časovni pas, pravila odpovedi in vsaj eno ugodnost). Pusti prazno, če želiš samo Booking.com/Airbnb - za to ni potrebno. Dve stvari štejeta največ, potrjeno iz resničnega primera: ime tvojega Google Business Profila se mora ujemati z nazivom namestitve zgoraj znak-za-znak (Google ujema po imenu+naslovu+telefonu - neujemajoča se pripona je najpogostejši razlog, da se ponudba nikoli ne prikaže), in ker preko tega istega obrazca povezuješ tudi Booking.com/Airbnb, Google potrebuje resnično ločeno direktno ceno, ne tvojo OTA-pribito ceno.',
     ],
     'google_want_checkbox' => ['en' => 'I also want Google Vacation Rentals', 'sl' => 'Želim tudi Google Vacation Rentals'],
+    'google_business_name_label' => ['en' => 'Google Business Profile name (must match property title above exactly)', 'sl' => 'Naziv Google Business Profila (mora se natanko ujemati z nazivom namestitve zgoraj)'],
     'google_phone_label' => ['en' => 'Phone', 'sl' => 'Telefon'],
     'google_website_label' => ['en' => 'Website URL', 'sl' => 'Spletna stran'],
     'google_lat_label' => ['en' => 'Latitude', 'sl' => 'Zemljepisna širina'],
@@ -83,6 +84,7 @@ $T = [
     'unit_occ_label' => ['en' => 'Max adults', 'sl' => 'Maks. odraslih'],
     'unit_rate_label' => ['en' => 'Starting rate / night', 'sl' => 'Začetna cena / noč'],
     'unit_count_of_rooms_label' => ['en' => 'Physical rooms in this category', 'sl' => 'Fizičnih sob v tej kategoriji'],
+    'unit_google_rate_label' => ['en' => 'Google direct rate (optional, only if different)', 'sl' => 'Google direktna cena (opcijsko, le če drugačna)'],
     'pricing_legend' => ['en' => 'Pricing (same for everyone, computed automatically)', 'sl' => 'Cena (enaka za vse, izračunana samodejno)'],
     'pricing_hint' => ['en' => 'Same policy every CM Relay participant pays - updates as you fill in room types above.', 'sl' => 'Enaka politika kot za vsakega udeleženca CM Relay - se posodobi, ko zgoraj izpolniš tipe sob.'],
     'pricing_one_time_label' => ['en' => 'One-time connection fee', 'sl' => 'Enkratni priklopni strošek'],
@@ -147,6 +149,15 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $invite !== null) {
             // own per-unit pricing, which is by connected category, not by
             // physical room count.
             'count_of_rooms' => max(1, (int)($_POST['unit_count_of_rooms'][$i] ?? 1)),
+            // Deliberately separate from 'rate' (2026-12-23, per the real A1
+            // Google Hotel Ads protocol - see docs/channel_activation_protocol.md):
+            // 'rate' above is this form's OTA (Booking/Airbnb) price; Google
+            // needs a genuinely distinct direct-price rate plan, not the same
+            // marked-up figure, or the listing silently shows the wrong price.
+            // Null when left blank - operator then re-uses 'rate' for Google too.
+            'google_rate' => ((string)($_POST['unit_google_rate'][$i] ?? '') !== '')
+                ? (float)$_POST['unit_google_rate'][$i]
+                : null,
         ];
     }
     $sticky['units'] = $units;
@@ -197,6 +208,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $invite !== null) {
     // Channex's own dashboard during review, not auto-provisioned.
     $sticky['google'] = [
         'wanted' => !empty($_POST['google_wanted']),
+        // Collect-only, same as every other Google field here - see protocol
+        // doc: the operator checks this matches the Google Business Profile
+        // name EXACTLY before activating the channel on Channex (the real
+        // week-long blocker found on the A1 precedent was a name mismatch).
+        'business_name' => (string)($_POST['google_business_name'] ?? ''),
         'phone' => (string)($_POST['google_phone'] ?? ''),
         'website' => (string)($_POST['google_website'] ?? ''),
         // Collect-only, same as every other Google field here - a human
@@ -355,6 +371,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $invite !== null) {
               <th><?= h(t('unit_occ_label', $lang, $T)) ?></th>
               <th><?= h(t('unit_rate_label', $lang, $T)) ?></th>
               <th><?= h(t('unit_count_of_rooms_label', $lang, $T)) ?></th>
+              <th><?= h(t('unit_google_rate_label', $lang, $T)) ?></th>
             </tr>
           </thead>
           <tbody>
@@ -366,6 +383,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $invite !== null) {
                 <td><input type="number" min="1" name="unit_occ_adults[<?= $i ?>]" value="<?= h((string)($existingUnit['occ_adults'] ?? 2)) ?>" style="width:70px;"></td>
                 <td><input type="number" step="0.01" min="0" name="unit_rate[<?= $i ?>]" value="<?= h((string)($existingUnit['rate'] ?? '')) ?>" style="width:100px;"></td>
                 <td><input type="number" min="1" name="unit_count_of_rooms[<?= $i ?>]" value="<?= h((string)($existingUnit['count_of_rooms'] ?? 1)) ?>" style="width:70px;"></td>
+                <td><input type="number" step="0.01" min="0" name="unit_google_rate[<?= $i ?>]" value="<?= h(($existingUnit['google_rate'] ?? null) !== null ? (string)$existingUnit['google_rate'] : '') ?>" style="width:100px;"></td>
               </tr>
             <?php endfor; ?>
           </tbody>
@@ -392,6 +410,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $invite !== null) {
           <input type="checkbox" name="google_wanted" <?= !empty($sticky['google']['wanted']) ? 'checked' : '' ?>>
           <?= h(t('google_want_checkbox', $lang, $T)) ?>
         </label>
+        <label for="google_business_name"><?= h(t('google_business_name_label', $lang, $T)) ?></label>
+        <input type="text" id="google_business_name" name="google_business_name" value="<?= h($sticky['google']['business_name'] ?? '') ?>">
         <div class="grid2">
           <div>
             <label for="google_phone"><?= h(t('google_phone_label', $lang, $T)) ?></label>
