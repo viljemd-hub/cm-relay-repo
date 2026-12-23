@@ -70,6 +70,7 @@ This is still a young, fast-moving project — the Relay exists to make a specif
 - `docs/relay_api_contract.md` and `docs/data_model.md` are older conceptual notes, kept for history — the whitepaper above reflects what's actually deployed today.
 - `docs/cm_relay/` has the in-progress design notes for what's being built next (ICS fallback modes, the channel-presence confirmation gate, community/shared-services groundwork).
 - Issues and PRs are welcome — especially a second provider adapter, or sharper eyes on the webhook/idempotency path.
+- Prefer not to self-host? A hosted instance is available — see the [CM Relay page](https://apartmamatevz.si/cm-relay/) for details.
 
 ## Hard rules (don't break these)
 
