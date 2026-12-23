@@ -64,7 +64,7 @@ Secrets (`secrets/`) and runtime data (`data/`) are gitignored and were never pa
 
 ## Getting involved
 
-This is still a young, fast-moving project — the Relay exists to make a specific thing (small self-hosted CM installations reaching real OTA distribution) work, not to be a general-purpose integration platform. That said:
+This is still a young, fast-moving project, built for independent, self-hosted systems reaching real OTA distribution — without the overhead of a general-purpose integration platform. That said:
 
 - **Read [`docs/cm_relay_whitepaper.md`](docs/cm_relay_whitepaper.md) first** — the current reference for anyone integrating against the live API, including non-CM-software participants (your own in-house system connecting through Relay's shared Channex access).
 - `docs/relay_api_contract.md` and `docs/data_model.md` are older conceptual notes, kept for history — the whitepaper above reflects what's actually deployed today.
