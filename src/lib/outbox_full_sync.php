@@ -38,6 +38,14 @@ function relay_process_full_sync_command(ChannexAdapter $adapter, string $instal
     $minNights = (int)($payload['min_nights'] ?? 1);
     $maxNights = isset($payload['max_nights']) ? (int)$payload['max_nights'] : null;
     $includeSoftBlocks = !array_key_exists('include_blocked_days', $payload) || (bool)$payload['include_blocked_days'];
+    // 2026-12-28: full_sync used to omit these (unlike the regular availability/
+    // min_stay drain path), so CM PRO always had to follow up with an extra
+    // min_stay command right after every full_sync to patch in what this call
+    // should have pushed the first time. Passing them here removes the need
+    // for that patch command.
+    $minNightsOverrides = is_array($payload['min_nights_overrides'] ?? null) ? $payload['min_nights_overrides'] : [];
+    $closedToArrivalDates = is_array($payload['closed_to_arrival_dates'] ?? null) ? $payload['closed_to_arrival_dates'] : [];
+    $closedToDepartureDates = is_array($payload['closed_to_departure_dates'] ?? null) ? $payload['closed_to_departure_dates'] : [];
 
     // Availability (room_type_id-keyed) is shared across every mapping for
     // this unit - built/pushed once, from the first mapping. Each mapping
@@ -54,7 +62,10 @@ function relay_process_full_sync_command(ChannexAdapter $adapter, string $instal
         $maxNights,
         // windowDays defaults to 500 - matches the certification spec exactly
         500,
-        $includeSoftBlocks
+        $includeSoftBlocks,
+        $minNightsOverrides,
+        $closedToArrivalDates,
+        $closedToDepartureDates
     );
 
     if (!relay_rate_limit_ok('channex', 20)) {
@@ -78,7 +89,10 @@ function relay_process_full_sync_command(ChannexAdapter $adapter, string $instal
                 $minNights,
                 $maxNights,
                 500,
-                $includeSoftBlocks
+                $includeSoftBlocks,
+                $minNightsOverrides,
+                $closedToArrivalDates,
+                $closedToDepartureDates
             )['restrictions'];
 
         $correctorMultiplier = 1.0 + ((float)($mapping['price_corrector_pct'] ?? 0) / 100.0);
