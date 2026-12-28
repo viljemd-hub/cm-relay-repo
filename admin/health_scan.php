@@ -55,10 +55,12 @@ header('Content-Type: text/plain; charset=utf-8');
 $staleAfterSeconds = 20 * 60;
 $now = time();
 
-$installations = relay_registry_db()->query('SELECT id, installation_uuid FROM installations WHERE status = "active"')
+$installations = relay_registry_db()->query('SELECT id, installation_uuid, contact_email FROM installations WHERE status = "active"')
     ->fetchAll(PDO::FETCH_ASSOC);
 
 $found = 0;
+$unmappedSkipped = 0;
+$unitMappingCache = [];
 foreach ($installations as $installation) {
     $queue = relay_installation_queue_db($installation['id']);
     $stuck = $queue->query("SELECT id, unit, reason, created_at, delivery_attempts, last_error FROM commands WHERE status = 'pending' ORDER BY created_at ASC")
@@ -69,10 +71,31 @@ foreach ($installations as $installation) {
         if ($age < $staleAfterSeconds) {
             continue;
         }
+
+        // A unit with no Channex mapping at all has never been activated on
+        // any channel - outbox_worker.php deliberately skips it forever
+        // (relay_lookup_unit_mappings() empty -> continue, see its own
+        // docblock), so these commands are not "stuck", they are simply
+        // waiting for someone to connect the unit. Alerting on them every
+        // cycle just trains the operator to ignore the alert (found
+        // 2026-12-28: RUSTIKA installation's RETRO/LIPA units had sat
+        // "pending" since 2026-12-20, re-alerting on every run). Only
+        // units that DO have a mapping and are still stuck are a real
+        // problem worth paging about.
+        $cacheKey = $installation['id'] . ':' . $row['unit'];
+        if (!array_key_exists($cacheKey, $unitMappingCache)) {
+            $unitMappingCache[$cacheKey] = relay_lookup_unit_mappings($installation['id'], (string)$row['unit']);
+        }
+        if (empty($unitMappingCache[$cacheKey])) {
+            $unmappedSkipped++;
+            continue;
+        }
+
         $found++;
         echo sprintf(
-            "STUCK installation=%s unit=%s reason=%s age_min=%d attempts=%s last_error=%s\n",
+            "STUCK installation=%s contact=%s unit=%s reason=%s age_min=%d attempts=%s last_error=%s\n",
             $installation['installation_uuid'],
+            $installation['contact_email'] !== '' ? $installation['contact_email'] : '(ni e-maila)',
             $row['unit'],
             $row['reason'],
             intdiv($age, 60),
@@ -118,4 +141,4 @@ foreach ($pendingReviews as $row) {
     );
 }
 
-echo "scanned_installations=" . count($installations) . " stuck_commands=$found sync_issues=$syncIssues pending_reviews=" . count($pendingReviews) . "\n";
+echo "scanned_installations=" . count($installations) . " stuck_commands=$found unmapped_skipped=$unmappedSkipped sync_issues=$syncIssues pending_reviews=" . count($pendingReviews) . "\n";
