@@ -33,10 +33,19 @@ require_once __DIR__ . '/../src/db/installation_queue.php';
 require_once __DIR__ . '/../src/providers/ChannexAdapter.php';
 require_once __DIR__ . '/../src/lib/occupancy_to_ari.php';
 
-// Mirror installations (57 @ Istok's): cron entry is always present, but
-// stays a no-op until relay_mirror_active() flag is set - see registry.php.
-// On the primary this is always false, so behavior there is unchanged.
-if (!relay_mirror_active()) {
+// 2027-01-01: the original version of this gate checked ONLY
+// relay_mirror_active() - meaning it no-op'd on BOTH hosts whenever the
+// flag was absent, including the PRIMARY (GN7), where it should always
+// run unconditionally. That's backwards from the intent stated in the
+// original commit message ("on the primary this is always false, so
+// behavior there is unchanged") - the code never actually matched that.
+// RELAY_ROLE is set explicitly in /etc/cron.d on each host (cron entries
+// are never rsynced between GN7 and 57, unlike the rest of this tree) -
+// 'primary' on GN7, everything else (including unset, e.g. a manual run
+// with no cron env) defaults to mirror - the safe direction to fail
+// toward, since staying dormant is always safe and running unconditionally
+// isn't.
+if (getenv('RELAY_ROLE') !== 'primary' && !relay_mirror_active()) {
     exit(0);
 }
 

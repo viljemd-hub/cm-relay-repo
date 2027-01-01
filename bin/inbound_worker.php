@@ -34,10 +34,13 @@ require_once __DIR__ . '/../src/db/registry.php';
 require_once __DIR__ . '/../src/db/installation_queue.php';
 require_once __DIR__ . '/../src/providers/ChannexAdapter.php';
 
-// Mirror installations (57 @ Istok's): cron entry is always present, but
-// stays a no-op until relay_mirror_active() flag is set - see registry.php.
-// On the primary this is always false, so behavior there is unchanged.
-if (!relay_mirror_active()) {
+// 2027-01-01: see the matching comment in outbox_worker.php - the original
+// gate checked ONLY relay_mirror_active(), which no-op'd on BOTH hosts
+// whenever the flag was absent, including the PRIMARY (GN7). RELAY_ROLE is
+// set explicitly per-host in /etc/cron.d (never rsynced between hosts) -
+// 'primary' on GN7, everything else (including unset) defaults to mirror,
+// the safe direction to fail toward.
+if (getenv('RELAY_ROLE') !== 'primary' && !relay_mirror_active()) {
     exit(0);
 }
 
