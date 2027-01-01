@@ -41,9 +41,22 @@ function relay_authenticate_request(): ?array
         return null;
     }
 
-    relay_registry_db()
-        ->prepare('UPDATE installations SET last_seen_at = ? WHERE id = ?')
-        ->execute([gmdate('c'), $row['id']]);
+    // 2027-01-01: purely informational bookkeeping - several installations
+    // poll on their own independent schedules (most every minute, at least
+    // one every 5 minutes), so their writes to this shared registry DB
+    // occasionally land in the same instant despite the busy_timeout PRAGMA
+    // (see incident_2026_12_22_relay_registry_busy_timeout) - that PRAGMA
+    // cuts the frequency a lot but can't make collisions impossible. Losing
+    // one last_seen_at update is harmless; letting it throw here used to
+    // take down the ENTIRE authenticated request (2-3x/day, always on a
+    // 5-minute boundary) over a value nothing downstream depends on.
+    try {
+        relay_registry_db()
+            ->prepare('UPDATE installations SET last_seen_at = ? WHERE id = ?')
+            ->execute([gmdate('c'), $row['id']]);
+    } catch (PDOException $e) {
+        error_log('[auth] last_seen_at update skipped: ' . $e->getMessage());
+    }
 
     return $row;
 }
